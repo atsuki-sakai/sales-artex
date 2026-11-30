@@ -157,6 +157,44 @@ func TestRejectedRequestsDoNotCreateLiveSessions(t *testing.T) {
 	}
 }
 
+func TestLunaReasonsOnSalesAnswersWhileLiveHandlesAudio(t *testing.T) {
+	handler := testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Session struct {
+				Model, Instructions string
+				Delegation          struct {
+					Type      string
+					Responses struct {
+						Model, Instructions string
+						ToolChoice          string `json:"tool_choice"`
+						Reasoning           struct{ Effort string }
+					}
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		s := req.Session
+		d := s.Delegation
+		if s.Model != openai.LiveModel || d.Type != "responses" || d.Responses.Model != openai.LunaModel ||
+			d.Responses.ToolChoice != "none" || d.Responses.Reasoning.Effort != "low" ||
+			!strings.Contains(s.Instructions, "回答を話す前に委譲") ||
+			!strings.Contains(d.Responses.Instructions, sample.Product) {
+			t.Error("expected GPT-Live audio with grounded Luna response delegation")
+		}
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"session":{"id":"live_luna"},"transport":{"sdp":"v=0"}}`)
+	}, mockKey, openai.LunaModel)
+
+	res := requestApp(handler, "POST", localHost, "/api/session", localOrigin, sessionPayload(t, sample))
+	var got openai.SessionConnection
+	if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusCreated || err != nil || got.Reasoning != openai.LunaModel {
+		t.Fatalf("session did not report Luna reasoning: status=%d error=%v", res.Code, err)
+	}
+}
+
 func TestFailedCreationIsNotAutomaticallyRetried(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -236,6 +274,44 @@ func TestProactiveSessionReceivesBriefAndOpening(t *testing.T) {
 	got := requestApp(handler, "POST", localHost, "/api/session", localOrigin, body)
 	if got.Code != 201 {
 		t.Fatalf("status=%d", got.Code)
+	}
+}
+
+func TestVisitOpeningUsesOneVoiceAndRegisteredPronunciation(t *testing.T) {
+	s := sample
+	s.Product = "浄水器「碧灯」の読みは「あおび」です。"
+	s.Visit = &openai.VisitSettings{Company: "碧灯商会", Agent: "AI営業担当", Area: "東京都", Purpose: "浄水器の販売案内", Duration: "30分", Fee: "無料"}
+	s.Plan = &goalExample
+	s.Proactive = true
+	handler := testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Session struct {
+				Audio        struct{ Output struct{ Voice string } }
+				Instructions string
+				Input        []liveInputMessage
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		live := request.Session
+		if live.Audio.Output.Voice != "harema" || !strings.Contains(live.Instructions, "同じ声質・声域") {
+			t.Fatal("visit greeting and brand names need the same Japanese voice")
+		}
+		messages := fmt.Sprint(live.Input)
+		if !strings.Contains(messages, s.Product) || !strings.Contains(messages, s.Visit.Company) ||
+			strings.Contains(live.Instructions+messages, "澄音") || !strings.Contains(live.Instructions, "一度だけ発音") {
+			t.Fatal("use only the registered product pronunciation")
+		}
+		if len(live.Input) != 3 || !strings.Contains(live.Input[2].Content[0].Text, "今すぐ日本語で挨拶") ||
+			!strings.Contains(live.Instructions, "「はい」「ええ」は会話の了承") {
+			t.Fatal("start promptly and respond to the caller's short answer")
+		}
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"session":{"id":"live_visit_voice"},"transport":{"sdp":"v=0"}}`)
+	}, mockKey, openai.LunaModel)
+	if res := requestApp(handler, http.MethodPost, localHost, "/api/session", localOrigin, sessionPayload(t, s)); res.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body)
 	}
 }
 

@@ -12,7 +12,7 @@ func choiceQuestion(name, instructions string, values ...string) map[string]any 
 
 func decisionRequest(input AdviceInput) map[string]any {
 	return map[string]any{
-		"model": decisionsModel,
+		"model": LunaModel,
 		"input": []any{map[string]any{
 			"role":    "user",
 			"content": []any{map[string]any{"type": "input_json", "data": input}},

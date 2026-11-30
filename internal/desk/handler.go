@@ -14,15 +14,25 @@ import (
 type handler struct {
 	envFile string
 	client  *openai.Client
+	visits  *visitLedger
 }
 
 // NewHandler serves the local sales desk and its browser-facing API.
 func NewHandler(port, envFile string, client *openai.Client) http.Handler {
-	h := handler{envFile: envFile, client: client}
+	h := handler{envFile: envFile, client: client, visits: newVisitLedger(envFile)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/config", h.publicConfig)
 	mux.HandleFunc("POST /api/session", requireSameOrigin(h.createSession))
 	mux.HandleFunc("POST /api/advice", requireSameOrigin(h.advice))
+	mux.HandleFunc("POST /api/goal/plan", requireSameOrigin(h.goalPlan))
+	mux.HandleFunc("POST /api/goal/advance", requireSameOrigin(h.goalAdvance))
+	mux.HandleFunc("GET /api/visits", h.visits.list)
+	mux.HandleFunc("GET /api/visits/receipt", h.visits.receipt)
+	mux.HandleFunc("POST /api/visits/slots", requireSameOrigin(h.visits.addSlot))
+	mux.HandleFunc("POST /api/visits/prepare", requireSameOrigin(h.visits.prepare))
+	mux.HandleFunc("POST /api/visits/invalidate", requireSameOrigin(h.visits.invalidate))
+	mux.HandleFunc("POST /api/visits/confirm", requireSameOrigin(h.visits.confirm))
+	mux.HandleFunc("GET /api/maai", requireSameOrigin(maaiProxy(maaiPort)))
 	mux.Handle("GET /", http.FileServer(http.Dir("frontend/out")))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

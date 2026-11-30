@@ -63,7 +63,7 @@ func TestLiveConversationMeanings(t *testing.T) {
 			defer cancel()
 			input := "会話の状況：" + tc.history + "\n今回の顧客の発言：" + tc.customer
 			resp, err := client.post(ctx, "/decisions", cfg.APIKey, map[string]any{
-				"model": decisionsModel, "input": input, "questions": session.Triggers[0].Decisions.Questions,
+				"model": LunaModel, "input": input, "questions": session.Triggers[0].Decisions.Questions,
 			})
 			if err != nil {
 				t.Fatal(err)

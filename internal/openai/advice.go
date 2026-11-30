@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const decisionsModel = "gpt-6-luna"
+const LunaModel = "gpt-6-luna"
 
 var adviceActions = []string{"no_action", "clarify_need", "compare_options", "confirm_constraints", "confirm_next_step", "respect_decline"}
 
@@ -26,7 +26,7 @@ func (c *Client) Advice(ctx context.Context, key, model string, input AdviceInpu
 	var body map[string]any
 	path := "/responses"
 	decodeAction := responseAction
-	if model == decisionsModel {
+	if model == LunaModel {
 		path = "/decisions"
 		body = decisionRequest(input)
 		decodeAction = decisionAction
