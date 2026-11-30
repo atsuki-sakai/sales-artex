@@ -1,9 +1,12 @@
 import {TurnMeter} from './acoustics.mjs';
 import {assess, segments} from './planner.mjs';
+import {GoalFlow} from './goal-flow.mjs';
+import {goalTurnContext, goalVoiceEvents, hasAudibleReply} from './live-goal.mjs';
 import {opening, strategy} from './strategy.mjs';
 import {ReplyAdvice} from './advice.mjs';
 import {ReplyLatency, createRemoteSampler, remoteAudioActive} from './latency.mjs';
 import {Interruption} from './interruption.mjs';
+import {createMaaiSampler} from './maai.mjs';
 import {ConversationControl} from './conversation-control.mjs';
 import {microphoneError, openMicrophone} from './microphone.mjs';
 
@@ -13,7 +16,7 @@ const firstInputStatus = '接続しました。マイクに向かって話しか
 
 export const initialView = {
   mode: 'idle', closing: false, waitingForUser: false, readyToCall: false, configText: '音声APIの設定を確認しています。',
-  status: '待機中', usage: '0 秒', turns: [], advisors: [], acoustic: [], latencyMs: null, expertState: '', ...initialMic,
+  goalProgress:null, status: '待機中', usage: '0 秒', turns: [], advisors: [], acoustic: [], latencyMs: null, expertState: '', maaiState: '', ...initialMic,
   action: '商談を始めると、ここに次の応答方針が表示されます。', delivery: 'メモなし',
 };
 
@@ -79,6 +82,14 @@ export function expertInput(brief, turns, last, plan) {
   return {product:brief.product, goal:brief.goal, target:brief.target, transcript:Array.from(transcript).slice(-3000).join('')};
 }
 
+export {goalVoiceEvents, hasAudibleReply};
+
+function asksOnlyPrice(text) {
+  const question=text.trim().replace(/^(?:はい[、,]?\s*(?:でも)?)/u,'').replace(/[。？?！!]+$/u,'');
+  return !/[。、,，？?！!\n]|予約|アポ|日程|日時|来て|希望|訪問を/u.test(question) &&
+    /(?:いくら|何円|無料|有料)(?:ですか|でしょうか|になりますか)?$|(?:価格|料金|値段|費用|金額|代|費)(?:は|を教えて(?:ください)?)$/u.test(question);
+}
+
 // All transports, timers and events belong to a single mounted desk.
 export function createDesk(update, audioRef) {
   let current = null;
@@ -96,19 +107,46 @@ export function createDesk(update, audioRef) {
       if (!res.ok) throw new Error();
       config = await res.json();
       publish({readyToCall:config.configured, configText:config.configured
-        ? 'GPT-Live-1.1 APIキー設定済み ／ ' + (config.expert ? '追加分析 ' + config.expert : 'ローカル分析')
+        ? 'GPT-Live-1.1 APIキー設定済み ／ ' + (config.expert === 'gpt-6-luna' ? '営業推論 GPT-6 Luna'
+          : config.expert ? '追加分析 ' + config.expert : 'ローカル分析')
         : '音声通話のAPIキーが未設定です。下の設定方法から .env にキーを登録できます。テキストデモは今すぐ試せます。'});
     } catch { publish({configText:'接続設定を取得できませんでした。テキストデモを利用できます。'}); }
   }
-  function begin(mode, brief) {
+  function begin(mode, brief, workflow) {
     if (current || disposed) return;
     if (!brief.product.trim() || !brief.goal.trim()) {
       publish({status:'商材と商談の目的を入力してください。'});
       return;
     }
-    const s = {mode, brief, fragments:[], ids:new Set(), meter:new TurnMeter(), abort:new AbortController(),
+    const s = {mode, brief, workflow, fragments:[], ids:new Set(), meter:new TurnMeter(), abort:new AbortController(),
       ready:false, closing:false, pending:null, clock:0, dirtySince:null};
     current = s;
+    if (workflow?.plan?.steps?.length) {
+      s.flow = new GoalFlow({brief,workflow,demo:mode==='demo',useLuna:config?.expert==='gpt-6-luna',
+        clock:()=>s.fragments.reduce((end,f)=>Math.max(end,f.end),0),
+        render:goalProgress=>{if (current===s && !s.closing) publish({goalProgress, action:goalProgress.next});},
+        speak:(text,kind,next,answer)=>{
+          if (current!==s || s.closing) return;
+          if (mode==='demo') {
+            s.fragments.push({role:'assistant',text,start:s.clock+950,end:s.clock+1600});
+            publish({turns:segments(s.fragments),delivery:'テキスト練習・端末内の応答'});
+            return;
+          }
+          if (s.control.listening && kind==='guidance') return;
+          if (kind==='guidance' && answer && s.goalTurn) {
+            const turn=s.goalTurn;
+            // Once Live is answering a price question, the operator's next step
+            // must not interrupt that answer. Recovery still covers a partial price.
+            const alreadySpeaking=turn.priceOnly && /円|無料|無償/.test(answer) && s.fragments.some(f=>
+              f.role==='assistant' && f.start>=turn.end && f.text.trim() && !f.inaudible && !f.playbackSuppressed);
+            if (!alreadySpeaking) sendGoalVoice(s,text,kind,next);
+            recoverReply(s,turn,answer);
+          } else {
+            sendGoalVoice(s,text,kind,next);
+          }
+        },
+      });
+    } else publish({goalProgress:null});
     if (mode === 'live') {
       s.latency = new ReplyLatency();
       s.advice = new ReplyAdvice({
@@ -128,12 +166,25 @@ export function createDesk(update, audioRef) {
           if (action === 'end_call') { stop(); return; }
           const waiting = action === 'listen';
           if (waiting) {
+            clearTimeout(s.replyTimer);
             s.advice.interrupt();
+            s.lunaDelegation = null;
             clearTimeout(s.analysisTimer);
             s.dirtySince = null;
           }
-          if (s.playbackTrack) s.playbackTrack.enabled = !waiting && !s.interruption.suppressed;
+          if (!waiting && s.goalWhileListening) {
+            clearTimeout(s.goalTimer);
+            s.goalTimer=setTimeout(()=>advanceGoal(s),900);
+          }
+          // A request to wait owns playback until the caller gives the floor back.
+          // The temporary mute for the previous overlap ends with that wait.
+          if (waiting) {
+            if (s.playbackTrack) s.playbackTrack.enabled = false;
+          } else {
+            s.interruption.resumeAfterWait();
+          }
           publish({waitingForUser:waiting, status:waiting ? 'お話を待っています。マイクは接続中です。' : '通話中',
+            ...(waiting && {expertState:''}),
             action:waiting ? '相手の発言を聞いています。' : '相手の直近の用件に応じます。'});
           // Live already heard the request or reply. An additional spoken-turn
           // instruction here would interrupt the answer that Live just began.
@@ -151,16 +202,17 @@ export function createDesk(update, audioRef) {
         onInterrupt:() => {
           if (s.control.listening) return;
           s.advice.interrupt();
+          s.lunaDelegation = null;
           clearTimeout(s.analysisTimer);
           s.dirtySince = null;
           s.hearingInterruption = true;
-          publish({status:'発言の途中で割り込みを受け付けました。お話しください。'});
+          publish({status:'発言の途中で割り込みを受け付けました。お話しください。', expertState:''});
           tell(s,{type:'session.instructions.append', event_id:crypto.randomUUID(), delegation_id:null,
-            content:'いま重なった声を優先。質問や訂正なら前の説明を切り上げ、言い終わりに用件から答える。考える時間を求められたら待つ。聞き手の相づちだけなら説明を続ける。'});
+            content:'いま重なった当該ターンでは相手に発言を譲る。質問や訂正なら言い終えてから最新の用件に答える。それ以前の用件への推論結果は読み上げない。考える時間を求められたら待つ。'});
         },
       });
     }
-    publish({mode, closing:false, waitingForUser:false, ...initialMic, turns:[], advisors:[], acoustic:[], delivery:'メモなし', latencyMs:null, expertState:'',
+    publish({mode, closing:false, waitingForUser:false, ...initialMic, turns:[], advisors:[], acoustic:[], delivery:'メモなし', latencyMs:null, expertState:'', maaiState:'',
       action:'相手の発言を待っています。', usage: mode === 'demo' ? 'デモ・API利用なし' : '集計待ち'});
     return s;
   }
@@ -168,6 +220,10 @@ export function createDesk(update, audioRef) {
     if (current !== s) return;
     current = null;
     s.advice?.close();
+    s.flow?.close();
+    clearTimeout(s.goalTimer);
+    clearTimeout(s.replyTimer);
+    clearTimeout(s.greetTimer);
     s.abort.abort();
     for (const timer of [s.analysisTimer,s.deadline,s.setupTimer,s.closeTimer,s.disconnectTimer]) clearTimeout(timer);
     clearInterval(s.sampling);
@@ -182,7 +238,7 @@ export function createDesk(update, audioRef) {
     if (audioRef.current) audioRef.current.srcObject = null;
     const turns = segments(s.fragments);
     const customer = turns.findLast(t => t.role === 'user');
-    publish({status, mode:'idle', closing:false, waitingForUser:false, canChangeMic:false, micLevelDbfs:-90, micNeedsReconnect:false, micChangeError:'', turns, expertState:'',
+    publish({status, mode:'idle', closing:false, waitingForUser:false, canChangeMic:false, micLevelDbfs:-90, micNeedsReconnect:false, micChangeError:'', turns, expertState:'', maaiState:'',
       ...(s.mode === 'live' && s.ready && {micStatus:s.inputLost ? 'マイクが切断された状態で通話を終了しました。'
         : customer ? 'この通話で顧客の字幕を受信しました。'
         : 'この通話では顧客の字幕を受信できませんでした。次の通話の前にマイクを確認できます。'}),
@@ -195,11 +251,63 @@ export function createDesk(update, audioRef) {
     try { s.channel.send(JSON.stringify(event)); return true; }
     catch { finish(s, '接続が切れました。最終利用量は未確認です。'); return false; }
   }
+  function sendGoalVoice(s,text,kind,next) {
+    for (const event of goalVoiceEvents(text,kind,next,crypto.randomUUID())) {
+      if (!tell(s,{...event,event_id:crypto.randomUUID(),delegation_id:null})) break;
+    }
+  }
+
+  function recoverReply(s,turn,answer) {
+    clearTimeout(s.replyTimer);
+    const check=()=>{
+      if (current!==s || !s.ready || s.closing || s.flow.revision!==turn.revision || s.flow.pending ||
+          s.control.listening || s.flow.terminal || s.goalTurn!==turn || turn.delivered) return;
+      if (hasAudibleReply(s.fragments,turn.end,answer)) return;
+      const now=performance.now();
+      // Give natural audio and its independently streamed captions time to
+      // arrive. A new customer delta invalidates the pending answer.
+      if (now-turn.received<1600 || now-(s.lastRemoteAudioAt ?? -Infinity)<550 ||
+          now-(s.goalVoiceAt ?? -Infinity)<450 || s.interruption.suppressed || s.lunaDelegation) {
+        if (now-turn.received<12000) s.replyTimer=setTimeout(check,250);
+        return;
+      }
+      if (playbackMode(s,audioRef.current)!=='audible') return;
+      turn.delivered=true;
+      sendGoalVoice(s,answer,'answer');
+    };
+    check();
+  }
+
+  function applyOpeningPlan(workflow,plan) {
+    const s=current;
+    if (!s || s.mode!=='live' || s.closing || !s.flow || s.workflow!==workflow ||
+        s.flow.revision!==0 || s.goalVoiceAt!=null || plan?.kind!==s.flow.plan.kind || !plan.steps?.length) return false;
+    s.flow.plan=plan;
+    s.brief.plan=plan;
+    s.flow.publish({stepId:plan.steps[0].id,next:plan.steps[0].next});
+    if (s.sessionRequested) {
+      s.planNote='この商談の計画です。相手の発言に応じて進めます。'+JSON.stringify(plan.steps.map(step=>step.title.slice(0,14)));
+      if (s.ready) sendPlanNote(s);
+    }
+    return true;
+  }
+
+  function sendPlanNote(s) {
+    if (s.planNote && tell(s,{type:'session.thinking.append',event_id:crypto.randomUUID(),delegation_id:null,content:s.planNote})) {
+      s.planNote=null;
+    }
+  }
+
   function stop() {
     const s = current;
     if (!s || s.closing) return;
     s.closing = true;
+    s.flow?.close();
+    clearTimeout(s.goalTimer);
+    clearTimeout(s.replyTimer);
+    clearTimeout(s.greetTimer);
     s.advice?.close();
+    s.maai?.close();
     clearTimeout(s.analysisTimer);
     if (s.mode === 'demo') return finish(s, 'デモを終了しました。');
     if (!s.ready) return finish(s, '接続を中止しました。');
@@ -216,13 +324,48 @@ export function createDesk(update, audioRef) {
     if (!last) return;
     const plan = assess(turns, recentAudio(s));
     const next = strategy(s.brief, turns, plan);
+    if (s.flow) {
+      publish({advisors:[['論点',plan.topics],['話すペース',plan.pace]]});
+      return next;
+    }
     publish({...(s.control?.listening ? {} : {action:next.action}), advisors:[['論点',plan.topics], ['意向・異議',plan.state],
       ['選んだ手法',next.method], ['目標の進捗',next.progress], ['話すペース',plan.pace], ['直近の顧客発言',last.text]]});
-    if (s.advice && !s.control.listening && config?.expert) {
+    if (s.advice && !s.reasoning && !s.control.listening && config?.expert) {
       // Local keyword estimates drive the dashboard. They are never ground truth for Live.
       s.advice.stage(expertInput(s.brief, turns, last, plan));
     }
     return next;
+  }
+  function advanceGoal(s) {
+    if (current!==s || !s.flow || s.closing) return;
+    if (s.control?.listening) {s.goalWhileListening=true;return;}
+    const quietFor=performance.now()-(s.goalVoiceAt ?? -Infinity);
+    // A fan or speaker echo can keep the acoustic detector active. Only
+    // booking confirmation requires an unbounded quiet boundary.
+    if (s.mode==='live' && quietFor<900 && (s.flow.pending || performance.now()-s.lastCaptionAt<2200)) {
+      s.goalTimer=setTimeout(()=>advanceGoal(s),900-quietFor);
+      return;
+    }
+    s.goalWhileListening=false;
+    const context = goalTurnContext(s.fragments, s.brief.proactive);
+    if (!context) return;
+    const {last} = context;
+    s.goalTurn={end:last.end,revision:s.flow.revision,received:s.lastCaptionAt ?? performance.now(),priceOnly:asksOnlyPrice(last.text)};
+    // Reuse the managed Luna answer for an isolated product query when the
+    // generated plan already identifies a corresponding question stage.
+    const delegation=s.delegatedTurn;
+    if (delegation && delegation.end>=last.start && delegation.end<=last.end && last.end-delegation.end<400) {
+      const step=s.flow.productAnswerStep(last.text);
+      if (step && delegation.completed && hasAudibleReply(s.fragments,last.end)) {
+        s.flow.publish({stepId:step.id,evidence:last.text,next:'質問への回答を伝え、次の発言を待つ'});
+        return;
+      }
+      if (step && s.lunaDelegation===delegation.id && performance.now()-delegation.at<8000) {
+        s.goalTimer=setTimeout(()=>advanceGoal(s),600);
+        return;
+      }
+    }
+    void s.flow.turn({...context, fallback:updatePlan(s)});
   }
   function transcript(s,e) {
     if (typeof e.delta !== 'string' || !e.delta || !Number.isFinite(e.start_ms) || !Number.isFinite(e.end_ms) || e.end_ms < e.start_ms) return;
@@ -235,16 +378,28 @@ export function createDesk(update, audioRef) {
       if (!s.stream?.getAudioTracks()[0]?.muted) micMessage(s, '顧客の字幕を受信しました。');
     }
     if (user && !s.closing) s.control.input(e,performance.now());
-    if (!s.closing && e.delta.trim()) s.interruption.transcript(user,e.start_ms,e.end_ms,performance.now());
+    if (!s.closing && !s.control.listening && e.delta.trim()) {
+      s.interruption.transcript(user,e.start_ms,e.end_ms,performance.now(),e.delta);
+    }
     // This records our playback policy at caption receipt; RTP audio has a separate clock.
     const playbackSuppressed = !user && (s.control.listening || s.interruption.suppressed || s.playbackTrack?.enabled === false);
     s.fragments.push({role:user?'user':'assistant', text:e.delta, start:e.start_ms, end:e.end_ms,
-      ...(playbackSuppressed && {playbackSuppressed:true})});
+      ...(playbackSuppressed && {playbackSuppressed:true}),
+      ...(!user && s.flow && playbackMode(s,audioRef.current)!=='audible' && {inaudible:true})});
     if (!s.frame) s.frame = requestAnimationFrame(()=>{
       s.frame=0;
       if (current === s) publish({turns:segments(s.fragments)});
     });
     if (user && !s.closing) {
+      if (s.flow) {
+        clearTimeout(s.replyTimer);
+        s.goalTurn=null;
+        s.flow.inputChanged();
+        clearTimeout(s.goalTimer);
+        // Commit only after a quiet boundary, never on the intermediate
+        // 2.5-second analysis used by the general dashboard.
+        s.goalTimer=setTimeout(()=>advanceGoal(s),1250);
+      }
       s.advice.input(e.end_ms);
       // Deltas have no final-turn event. Coalesce bursts but also analyse long utterances.
       s.dirtySince ??= performance.now();
@@ -262,6 +417,15 @@ export function createDesk(update, audioRef) {
     switch (e.type) {
       case 'session.started':
         s.ready = true;
+        sendPlanNote(s);
+        if (s.brief.proactive) {
+          s.greetTimer=setTimeout(()=>{
+            if (current!==s || s.closing || s.fragments.length || s.lastRemoteAudioAt!=null || s.goalVoiceAt!=null ||
+                s.control.listening || s.playbackBlocked || audioRef.current?.muted || audioRef.current?.volume===0) return;
+            tell(s,{type:'session.instructions.append',event_id:crypto.randomUUID(),delegation_id:null,
+              content:'まだどちらも話し始めていなければ、登録した短い挨拶を今すぐ一度だけ話し、相手の返事を待つ。すでに会話中ならそのまま続ける。'});
+          },900);
+        }
         clearTimeout(s.setupTimer);
         s.playbackWatch = setInterval(()=>{
           if (s.closing) return;
@@ -269,7 +433,8 @@ export function createDesk(update, audioRef) {
           s.interruption.tick(now);
           s.control.tick(now);
         },80);
-        publish({canChangeMic:true, status:s.brief.proactive ? greetingStatus : firstInputStatus});
+        publish({canChangeMic:true, status:s.playbackBlocked ? '音声プレーヤーの再生を押してください。' :
+          s.brief.proactive ? greetingStatus : firstInputStatus});
         break;
       case 'session.paused':
       case 'session.resumed':
@@ -287,8 +452,26 @@ export function createDesk(update, audioRef) {
         break;
       case 'session.delegation.created':
         if (!s.closing && e.delegation?.id) {
-          // No business tool was started. Cancel the automatic waiting announcement.
-          tell(s,{type:'session.thinking.append',event_id:crypto.randomUUID(),delegation_id:e.delegation.id,content:''});
+          if (s.reasoning && e.delegation.target === 'responses' && !s.control.listening) {
+            s.lunaDelegation = e.delegation.id;
+            s.delegatedTurn={id:e.delegation.id,at:performance.now(),completed:false,
+              end:s.fragments.findLast(t=>t.role==='user')?.end ?? -1};
+            publish({expertState:'Lunaが商談の回答を検討しています。'});
+          } else if (!s.reasoning) {
+            // No business tool was started. Cancel the automatic waiting announcement.
+            tell(s,{type:'session.thinking.append',event_id:crypto.randomUUID(),delegation_id:e.delegation.id,content:''});
+          }
+        }
+        break;
+      case 'response.event':
+        if (s.closing || !s.lunaDelegation || e.delegation_id !== s.lunaDelegation) break;
+        if (e.event?.type === 'response.completed') {
+          if (s.delegatedTurn?.id===e.delegation_id) s.delegatedTurn.completed=true;
+          s.lunaDelegation = null;
+          publish({expertState:'Lunaの回答案を受領しました。'});
+        } else if (['response.failed','response.incomplete'].includes(e.event?.type)) {
+          s.lunaDelegation = null;
+          publish({expertState:'Lunaの回答案を取得できませんでした。'});
         }
         break;
       case 'session.usage.updated':
@@ -299,6 +482,10 @@ export function createDesk(update, audioRef) {
       case 'error': {
         const id = e.error?.client_event_id ?? e.client_event_id;
         if (id && id===s.pending) { s.pending=null; publish({delivery:'メモ送信エラー'}); }
+        else if (e.error?.code === 'responses_validation_failed') {
+          s.lunaDelegation = null;
+          publish({expertState:'Lunaの設定を利用できません。この通話は音声モデルで続きます。'});
+        }
         else publish({delivery:'Live API エラー（'+(e.error?.code ?? '不明')+'）'});
         break;
       }
@@ -316,6 +503,33 @@ export function createDesk(update, audioRef) {
     s.micSource?.disconnect();
     s.micSource = s.context.createMediaStreamSource(s.stream);
     s.micSource.connect(s.micAnalyser);
+    s.interruption.prediction(null);
+    s.maai?.setMicrophone(s.micSource);
+  }
+  function connectMaaiPlayback(s) {
+    if (!s.maai || !s.playbackStream) return;
+    s.maai.setPlayback(s.context.createMediaStreamSource(s.playbackStream));
+  }
+  async function startMaai(s) {
+    try {
+      const sampler = await createMaaiSampler(s.context, {
+        signal: s.abort.signal,
+        onPrediction: score => s.interruption.prediction(score),
+        onState: state => {
+          if (current !== s || s.closing) return;
+          if (state === 'unavailable') s.interruption.prediction(null);
+          publish({maaiState:{connecting:'MaAIを接続しています。', active:'MaAIで話者交替を解析中',
+            unavailable:'MaAI未接続・音響と字幕で判定中'}[state]});
+        },
+      });
+      if (current !== s || s.closing) { sampler.close(); return; }
+      s.maai = sampler;
+      sampler.setMicrophone(s.micSource);
+      connectMaaiPlayback(s);
+    } catch {
+      s.maai?.close();
+      if (current === s && !s.closing) publish({maaiState:'MaAI未接続・音響と字幕で判定中'});
+    }
   }
   function useMicrophone(s, stream) {
     s.stream = stream;
@@ -377,6 +591,7 @@ export function createDesk(update, audioRef) {
     analyser.fftSize=s.context.sampleRate>60_000?4096:2048;
     s.micAnalyser = analyser;
     connectMicMeter(s);
+    void startMaai(s);
     const pcm=new Float32Array(analyser.fftSize);
     s.firstSample=performance.now();
     let drawn=0;
@@ -415,7 +630,11 @@ export function createDesk(update, audioRef) {
             }
           }
         }
-        if (s.ready && !s.closing && mic?.voiced) s.control.voice(now);
+        if (s.ready && !s.closing && mic?.voiced) {
+          s.control.voice(now);
+          if (s.flow) s.goalVoiceAt=now;
+        }
+        if (s.ready && remote && remoteAudioActive(remote)) s.lastRemoteAudioAt=now;
         if (s.ready && !s.closing && !s.control.listening && mic && remote) {
           s.interruption.observe({micActive:mic.active, voiced:mic.voiced, remoteActive:remoteAudioActive(remote)}, now);
         }
@@ -431,8 +650,8 @@ export function createDesk(update, audioRef) {
       }
     },20);
   }
-  async function startLive(product, goal, target, proactive, deviceId = '') {
-    const s = begin('live', {product,goal,target,proactive});
+  async function startLive(product, goal, target, proactive, deviceId = '', workflow) {
+    const s = begin('live', {product,goal,target,proactive,...(workflow && {plan:workflow.plan,visit:workflow.visit,slots:workflow.slots,practice:workflow.practice})},workflow);
     if (!s) return;
     publish({status:'マイクと音声接続を準備しています…'});
     s.setupTimer = setTimeout(()=>finish(s,'マイクの許可または接続がタイムアウトしました。'),55_000);
@@ -459,12 +678,29 @@ export function createDesk(update, audioRef) {
         s.playbackTrack?.stop();
         s.playbackTrack=track.clone();
         s.playbackTrack.enabled=!s.interruption.suppressed && !s.control.listening && !s.closing;
-        audioRef.current.srcObject=new MediaStream([s.playbackTrack]);
-        audioRef.current.play().catch(()=>{if(current===s) publish({status:'音声プレーヤーの再生を押してください。'});});
+        s.playbackStream = new MediaStream([s.playbackTrack]);
+        audioRef.current.srcObject = s.playbackStream;
+        const player=audioRef.current;
+        player.addEventListener('playing',()=>{
+          if (current!==s || !s.playbackBlocked) return;
+          s.playbackBlocked=false;
+          publish({status:s.control.listening?'お話を待っています。マイクは接続中です。':'通話中'});
+        },{once:true,signal:s.abort.signal});
+        player.play().catch(()=>{
+          if(current!==s) return;
+          s.playbackBlocked=true;
+          publish({status:'音声プレーヤーの再生を押してください。'});
+        });
         if (s.context && s.context.state !== 'closed') {
           s.remoteSampler?.close();
           try { s.remoteSampler=createRemoteSampler(s.context,remoteStream); }
           catch { s.remoteSampler=null; }
+          s.interruption.prediction(null);
+          try { connectMaaiPlayback(s); }
+          catch {
+            s.maai?.close();
+            publish({maaiState:'MaAI未接続・音響と字幕で判定中'});
+          }
         }
       };
       peer.onconnectionstatechange=()=>{
@@ -487,20 +723,22 @@ export function createDesk(update, audioRef) {
       s.channel.onclose=()=>finish(s,'接続が切れました。最終利用量は未確認です。');
       await peer.setLocalDescription(await peer.createOffer());
       await gather(peer,s.abort.signal);
+      s.sessionRequested=true;
       const response=await fetch('/api/session',{method:'POST',signal:s.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({sdp:peer.localDescription.sdp,...s.brief})});
       if (!response.ok) throw new Error((await response.text()).trim());
       const result=await response.json();
       if (current!==s) return;
+      s.reasoning = result.reasoning;
       s.deadline=setTimeout(()=>{ if(current===s) stop(); },15*60_000);
       await peer.setRemoteDescription({type:'answer',sdp:result.transport.sdp});
     } catch (e) {
       finish(s,'開始できませんでした。'+(e.name==='NotAllowedError'?'マイクの使用を許可してください。':e.message));
     }
   }
-  function startDemo(product, goal, target, proactive) {
-    const s=begin('demo',{product,goal,target,proactive});
+  function startDemo(product, goal, target, proactive, workflow) {
+    const s=begin('demo',{product,goal,target,proactive},workflow);
     if (!s) return;
-    if (proactive) s.fragments.push({role:'assistant',text:opening(s.brief),start:0,end:900});
+    if (proactive) s.fragments.push({role:'assistant',text:s.flow?.opening() || opening(s.brief),start:0,end:900});
     publish({status:'テキストデモ・顧客役の発言を入力してください。',turns:segments(s.fragments),acoustic:audioRows(null)});
   }
   function sendDemo(text) {
@@ -508,6 +746,12 @@ export function createDesk(update, audioRef) {
     if (!text.trim() || s?.mode!=='demo') return;
     s.clock+=2500;
     s.fragments.push({role:'user',text:text.trim(),start:s.clock,end:s.clock+700});
+    if (s.flow) {
+      publish({turns:segments(s.fragments)});
+      s.flow.inputChanged();
+      advanceGoal(s);
+      return;
+    }
     const next=updatePlan(s);
     s.fragments.push({role:'assistant',text:next.example,start:s.clock+950,end:s.clock+1600});
     publish({turns:segments(s.fragments),delivery:'ローカル判定・応答例'});
@@ -534,5 +778,5 @@ export function createDesk(update, audioRef) {
         content:'会話を再開する操作を受けた。顧客の直近の用件にまだ答えていなければ、直接応じる。'});
     }
   }
-  return {startLive,startDemo,sendDemo,resumeConversation,switchMicrophone,stop,dispose};
+  return {startLive,applyOpeningPlan,startDemo,sendDemo,resumeConversation,switchMicrophone,stop,dispose};
 }

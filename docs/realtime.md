@@ -28,7 +28,7 @@ Liveには会話の字幕が含まれる。初版の見積もりに独立した�
 2. **専門ごとに根拠を集める。** ローカルルールで抽出した論点は、操作者の画面とテキストデモに使う。音声モデルへの指示には使わない。例えば価格の質問と導入時期への言及を別々に扱い、それぞれを元の発言に結び付ける。同じ発言中の「価格には関心がない」も検証用データに含める。
 3. **次の一手を一つ選ぶ。** 料金を聞かれたら登録情報から答える。金額が未登録ならその場で分かる範囲を伝える。追加の質問は回答を変える事実が欠けている場合に限る。顧客が辞退した場合はその意向を優先する。見積依頼や次回面談の日程に合意した段階と契約成立を区別する。
 4. **短いメモを反映する。** `session.thinking.append` に自然な日本語を短く渡す。セッション共通メモは `delegation_id: null`。1件500トークン以内で、顧客の発言をそのままシステム命令に組み込まない。内容は後の返答に表れる可能性があるため、内部の採点、秘密情報、モデルの思考過程は載せない。
-5. **複雑な質問だけ追加推論する。** `SALES_EXPERT_MODEL=gpt-6-luna` を設定すると、複雑な相談を検出したとき、相手の発話後に最初のAI出力字幕を受けてからGoが独立して公式Decisions APIを呼ぶ。三つの観点から応対方針を選び、追加助言が不要ならメモを送らない。相手の発言が更新されたら古い結果を破棄する。他の専門モデルを指定した場合はResponses APIを使う。複数の専門家の合議は、初版ではこの複数の観点とローカルルールで表現する。独立モデルの意見を比較する方式に拡張する際は、後述の評価で追加費用に見合う改善を測る。
+5. **複雑な質問だけ回答を推論する。** `SALES_EXPERT_MODEL=gpt-6-luna` のとき、GPT-Liveは比較や複数条件の相談をResponsesのLunaに委譲する。Lunaは登録資料と直近の相談内容を基に一、二文の回答案を返す。GPT-Liveは会社の承認資料にある金額・税区分・条件を保って読み上げる。通常の挨拶や単純な料金照会はGPT-Liveが直接応じる。訂正後は最新の用件を優先するようLiveの指示に含める。[Responses委譲の仕様](https://developers.openai.com/api/docs/guides/live-delegation#configure-responses-delegation)
 
 例えば非同期のメモは次の形式をとる。
 
@@ -55,7 +55,7 @@ Liveには会話の字幕が含まれる。初版の見積もりに独立した�
 
 式は `音声費 = 通常秒数 × 0.05 / 60 + 待機秒数 × 0.02 / 60`。15秒の無発話で待機に戻る設定でも、そこに至る15秒は通常料金となる。発話前の資料閲覧などで5分を実際に待機状態にできれば、通常15分の場合より1件$0.15、1,000件で$150抑えられる。待機復帰直後の短い問いへの返答が遅れる場合があり、商談で待機に入る頻度も同時に見る。[音声費用の解説](https://developers.openai.com/api/docs/guides/voice-latency-cost?api=live)・[待機設定](https://developers.openai.com/api/docs/guides/live-conversations#configure-standby)
 
-ローカル分析の追加API費用はゼロ。現在の `gpt-6-luna` 専門分析ではDecisions APIを使い、通常の未キャッシュ入力100万トークンあたり$0.10、出力は無料。1商談6回、1回あたり入力1,000トークン、キャッシュや地域加算なしなら追加は$0.0006。通常15分の音声とこの追加専門分析の小計は1件$0.7506、1,000件で$750.60。会話制御に使うネイティブ字幕トリガーの使用分はこの試算の対象外。別モデルを指定してResponses APIを使う場合は、そのモデルの入出力単価が適用される。[Decisionsの料金](https://developers.openai.com/api/docs/guides/decisions#pricing-and-availability)
+MaAIと端末内の分析に追加API料金はかからない。Lunaへの回答委譲にはResponsesの入出力単価が適用される。実際の費用は、委譲回数と会話の文脈を含むトークン使用量で決まる。会話制御に使う字幕トリガーはDecisionsの利用分として扱う。上の試算は音声料金のみ。[OpenAI公式料金表](https://developers.openai.com/api/docs/pricing)
 
 ### 支出を下げる順序
 
@@ -90,13 +90,13 @@ Apple M3 Pro、Node.js 22.14.0で計測した。各試験の先頭100回をウ�
 
 - **OpenAI Live Console** はMITのローカルサンプル。架空の商品カタログについて音声で質問し、どの質問が裏のモデルに渡り、いつ回答になったかを画面で追える。調査時の版は `gpt-live-1` と `gpt-5.4-mini` が既定で、商品情報の照会をバックエンドに回す作り。商談デスクとはモデルとプロンプトが異なるため、速度の比較には同一条件が必要になる。[サンプルのREADME](https://github.com/openai/openai-live-console/tree/5f64ecb3009d8274da9953c825d469ea6b6b67c3)
 - **公式SDKとWebRTC**。OpenAIのTypeScript SDKでは `client.live.create` がサーバー側の接続交渉を担当し、Go向けの公式例もある。ブラウザではどちらもWebRTCのメディアトラックで音声を扱う。商談デスクは同じ公式APIをGoのHTTPクライアントから利用している。[WebRTC公式実装例](https://developers.openai.com/api/docs/guides/voice-webrtc)・[TypeScript SDK](https://developers.openai.com/api/reference/typescript/resources/live/methods/create)
-- **営業分析**。OpenAIには音声から選択肢を判定するDecisionsの公式機能がある。字幕断片ごとのネイティブトリガーにも対応する。この商談デスクでは費用と送信回数を抑えるため、複雑な質問に絞って `/v1/decisions` を呼ぶ。応答開始済みの発言に対する助言は短い内部メモとして扱う。[音声とDecisionsの連携](https://developers.openai.com/api/docs/guides/decisions-voice)
+- **営業分析**。字幕断片に対するDecisionsの判定で、待機・再開・終話を制御する。複雑な質問の回答案にはLunaのResponses委譲を使う。[音声とDecisionsの連携](https://developers.openai.com/api/docs/guides/decisions-voice)
 
 ### 応答待ちの調査と変更（2026年11月24日）
 
 旧版は比較の相談で専門モデルに委譲し、結果を確認してから答える指示を含んでいた。実際の日本語の合成音声をヘッドレスChromeから送り、本物のAPIに接続した試験の一つで、委譲の開始から完了まで4.48秒かかった。別の試行では同じ相談に委譲が発生しなかった。利用者が最初に試した通話の記録は残していない。
 
-現在はGPT-Liveが登録済みの知識で直接答える。顧客の入力後にAIの最初の出力字幕を受け、比較などに該当する場合だけ専門分析を開始する。助言は非同期で音声モデルに届け、相手が話を続けた場合は古い分析を中断する。予告の読み上げを減らすため、クライアントへの委譲要求には短い非発話の文脈で応じる。800msの `acknowledgement_delay_ms` は自動応答予告を抑制するための猶予で、通常の音声応答を遅らせるタイマーではない。[公式の自動予告制御](https://developers.openai.com/api/docs/guides/live-delegation#suppress-automatic-acknowledgments-while-tools-run)
+11月24日の変更後はGPT-Liveが登録済みの知識で直接答え、最初の出力字幕を受けてから比較などの専門分析を非同期で開始した。相手が話を続けた場合は古い分析を中断した。クライアント委譲の `acknowledgement_delay_ms` は自動応答予告を抑制するための猶予で、通常の音声応答を遅らせるタイマーではない。[公式の自動予告制御](https://developers.openai.com/api/docs/guides/live-delegation#suppress-automatic-acknowledgments-while-tools-run)
 
 専門分析を4秒止めた模擬接続では、分析完了の3.98秒前に回答字幕を観測した。実APIでもDecisionsの選択結果が画面に届き、音声通話が終了した。割り込みを含む日本語の試行では、質問の音源末尾からAI音声の受信まで1.65秒、アプリのエネルギー閾値による推定は1.98秒だった。端末での検出はマイクの音量・音の重なり・周囲の音の影響を受ける。画面の数値には相づちも含み得るため、実質的な回答かどうかは字幕と音声で確認する。
 
@@ -112,7 +112,7 @@ Apple M3 Pro、Node.js 22.14.0で計測した。各試験の先頭100回をウ�
 
 ### 挨拶や説明に割り込む
 
-旧版でもマイクは開いていたが、顧客とAIが同時に話したときもブラウザは受信した音声を再生し続けていた。現在はマイクと受信音声を並行して観測し、発声が重なったらブラウザ側でAIの再生をいったん抑える。音を抑えた後にも顧客の声が続けば、古い専門分析を取り消し、`session.instructions.append` で直前の説明を打ち切るようGPT-Liveに伝える。マイクとWebRTC接続は維持する。再生再開の判定には顧客の発声と受信音声の静かな区間を使う。短い雑音・回り込みを排除するための判定は音響上の推定であり、短い「はい」が相づちか制止かを意味で分類する機能はない。[OpenAIの再生制御](https://developers.openai.com/api/docs/guides/voice-server-controls#control-playback-when-needed)
+ブラウザはマイクと受信音声を並行して観測する。MaAIがAIの発話継続を予測した場合は、短い重なりで再生を止めずに待つ。顧客の音声が続くか、「ちょっと待って」などの字幕が重なると、再生を抑えて `session.instructions.append` でGPT-Liveに発言を譲るよう伝える。再開には顧客の発声と受信音の静かな区間を使う。MaAIの推定は発話の続きやすさを表し、待機・再開・終話の意図は会話の意味から判定する。[OpenAIの再生制御](https://developers.openai.com/api/docs/guides/voice-server-controls#control-playback-when-needed) [MaAI](https://github.com/MaAI-Kyoto/MaAI)
 
 Decisionsの音声ガイドにある字幕トリガーは、相手の発言内容から選択肢を判定したい場合に使える。字幕や判定結果は音声と別に届くので、端末で音を止める経路はこれらの完了を待たずに動かす。音の重なりを検知する処理は端末で実行する。入力字幕では別にネイティブDecisionsの判定を受け、待機、再開、終話を制御する。[音声とDecisionsの公式ガイド](https://developers.openai.com/api/docs/guides/decisions-voice#react-to-transcripts)
 
@@ -133,7 +133,11 @@ Decisionsの音声ガイドにある字幕トリガーは、相手の発言内�
 
 「ええと、月額……ではなく、初期費用はいくらですか」の途中に0.5秒の間を入れた試験では、その間は無音だった。相手が話を続けた後に約0.09秒の相づちがあり、質問を言い終えた1.42秒後に「初期費用は三千円です」と答えた。これらは合成マイクとブラウザでの観測値で、実際のマイクやスピーカーでの体感には機器と回線も影響する。
 
-実通話の比較後、顧客の語尾と新しい返答が40〜60msだけ重なる通常の交代を回帰テストに加えた。AIが話す前のマイク入力を割り込み時間に数えると、返答の冒頭まで消音してしまう。修正後はこの区間を再生でき、同じ割り込み試験の音源と受信音の時系列を20ms刻みで再現しても、発声開始から120msで消音、320msで中断確定になった。
+11月24日の実通話の比較後、顧客の語尾と新しい返答が40〜60msだけ重なる通常の交代を回帰テストに加えた。AIが話す前のマイク入力を割り込み時間に数えると、返答の冒頭まで消音してしまう。当時の版で同じ割り込み試験の音源と受信音の時系列を20ms刻みで再現したところ、発声開始から120msで消音、320msで中断確定になった。
+
+12月1日には、営業音声に日本語の録音を重ね、修正前後の再生制御を同じ条件で比較した。170msの「はい」だけを重ねたケースでは、修正前は説明が260ms消音され、修正後の消音は0msだった。質問の後、前の説明から120msまたは200ms空けて次の返答を再生した2ケースでは、修正前は冒頭600msに含まれる有音560msがすべて欠けた。修正後はどちらもその有音をすべて再生できた。これらは録音の再生試験での値で、字幕の到着時刻も試験の条件に含まれる。
+
+同日のGPT-Live練習通話1件では、Chromeに顧客役の日本語音声を流し、実際に再生するトラックを録音した。「待ってよ」の言い終わりから最後の再生音まで0.65秒、次の本体価格の質問の言い終わりから返答の最初の音まで1.13秒だった。返答中の再消音は0回。この試行は途中から音響・字幕判定で動作した。読み上げでは正しい金額をもう一度繰り返す場面もあった。
 
 ### 会話の意味と実行できる業務
 
@@ -182,4 +186,4 @@ Decisionsの音声ガイドにある字幕トリガーは、相手の発言内�
 
 **商談の正答率を上げる小さな比較。** 既存の商材欄に、月額、初期費用、税込・税別、適用条件、資料で未確認の事項を分けて書く。商材名に特有の読みがあれば添える。同じ商品情報を文章だけで渡す場合と比べ、最初の一文で正しい料金を言えた割合と不要な聞き返しの件数を取る。日付や金額が聞き取りにくい場面では、その箇所だけ確認する。文章形式と項目別形式の試行結果は、上記の比較試験を参照。[OpenAIの発音・数字の扱い](https://developers.openai.com/api/docs/guides/live-prompting#unclear-names-dates-and-numbers)
 
-タイマーごとの用途も異なる。Liveの `wake_policy.vad_threshold` は初回・待機復帰の検知に使い、`acknowledgement_delay_ms` は専門処理中の自動予告までの猶予を決める。WARPが短縮するのはWebRTCの接続開始である。現行では専門分析も返答字幕の後に始まる。したがって、通常の料金質問ではこれらの変更より上の比較を優先する。[LiveセッションAPI](https://developers.openai.com/api/reference/resources/live/methods/create)・[委譲の自動予告](https://developers.openai.com/api/docs/guides/live-delegation#suppress-automatic-acknowledgments-while-tools-run)・[WebRTC WARP](https://developers.openai.com/api/docs/guides/realtime-webrtc-warp)
+Liveの `wake_policy.vad_threshold` は初回と待機復帰の検知に使う。クライアント委譲の `acknowledgement_delay_ms` は専門処理中の自動予告までの猶予を決める。WARPが対象とするのはWebRTCの接続開始である。Lunaに委譲した質問は、通常の料金質問と分けて応答時間を測る。[LiveセッションAPI](https://developers.openai.com/api/reference/resources/live/methods/create) [委譲の自動予告](https://developers.openai.com/api/docs/guides/live-delegation#suppress-automatic-acknowledgments-while-tools-run) [WebRTC WARP](https://developers.openai.com/api/docs/guides/realtime-webrtc-warp)
