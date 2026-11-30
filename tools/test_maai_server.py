@@ -3,6 +3,7 @@
 import asyncio
 import json
 from queue import Queue
+from threading import Event
 import unittest
 
 import numpy as np
@@ -73,6 +74,40 @@ class MaaiServerTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ConnectionClosedError) as caught:
                 await asyncio.wait_for(socket.recv(), timeout=2)
             self.assertEqual(caught.exception.rcvd.code, 1003)
+
+    async def test_slow_inference_recovers_with_a_fresh_contiguous_window(self):
+        processing, resume = Event(), Event()
+        replied = asyncio.Event()
+        responses = []
+        frame = bytes(FRAME_BYTES)
+
+        class SlowFirstFrame(FakeModel):
+            def process(self, user, assistant):
+                if not processing.is_set():
+                    processing.set()
+                    if not resume.wait(2):
+                        raise AssertionError("input reader stalled during inference")
+                super().process(user, assistant)
+
+        class Stream:
+            async def __aiter__(self):
+                yield frame
+                if not await asyncio.to_thread(processing.wait, 2):
+                    raise AssertionError("inference did not start")
+                for _ in range(7):
+                    yield frame
+                resume.set()
+                await asyncio.wait_for(replied.wait(), 2)
+
+            async def send(self, message):
+                seq = json.loads(message)["seq"]
+                responses.append(seq)
+                if seq == 8:
+                    replied.set()
+
+        await MaaiServer(SlowFirstFrame()).handle(Stream())
+        # Frames 2–5 were stale. Frame 6 warms a fresh encoder before 7 and 8.
+        self.assertEqual(responses, [7, 8])
 
 
 if __name__ == "__main__":

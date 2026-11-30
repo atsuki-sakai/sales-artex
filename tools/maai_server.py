@@ -10,6 +10,7 @@
 
 import argparse
 import asyncio
+from contextlib import suppress
 from http import HTTPStatus
 import json
 import logging
@@ -46,8 +47,12 @@ def predict(model, samples):
 
 
 def load_model():
+    import torch
     from maai import Maai, MaaiInput
 
+    # One call supplies an 80 ms frame at a time. Large CPU thread pools
+    # contend with the browser and can make predictions several frames late.
+    torch.set_num_threads(1)
     model = Maai(
         mode="vap",
         lang="jp_kyoto",
@@ -57,6 +62,7 @@ def load_model():
         audio_ch1=MaaiInput.Chunk(),
         audio_ch2=MaaiInput.Chunk(),
         device="cpu",
+        mimi_onnx_cpu_intra_threads=1,
     )
     silence = np.zeros((SAMPLES_PER_CHANNEL, 2), dtype=np.float32)
     for _ in range(4):
@@ -87,19 +93,25 @@ class MaaiServer:
         try:
             # A fresh encoder cache for each call avoids carrying audio across clients.
             await asyncio.to_thread(self.model.reset_runtime_state)
-            seq = 0
-            async for message in socket:
-                try:
-                    samples = decode_frame(message)
-                except ValueError as error:
-                    await socket.close(1003, str(error))
-                    return
-                seq += 1
-                prediction = await asyncio.to_thread(predict, self.model, samples)
-                if prediction is None:
-                    continue
-                user, assistant = prediction
-                await socket.send(json.dumps({"seq": seq, "user": user, "assistant": assistant}))
+            # Keep at most 320 ms of queued audio when inference falls behind.
+            frames = asyncio.Queue(maxsize=4)
+            reader = asyncio.create_task(self.read_frames(socket, frames))
+            try:
+                previous_seq = 0
+                while (frame := await frames.get()) is not None:
+                    seq, samples = frame
+                    if seq != previous_seq + 1:
+                        # The encoder's history assumes a continuous waveform.
+                        await asyncio.to_thread(self.model.reset_runtime_state)
+                    previous_seq = seq
+                    prediction = await asyncio.to_thread(predict, self.model, samples)
+                    if prediction is not None:
+                        user, assistant = prediction
+                        await socket.send(json.dumps({"seq": seq, "user": user, "assistant": assistant}))
+            finally:
+                reader.cancel()
+                with suppress(asyncio.CancelledError):
+                    await reader
         except ConnectionClosed:
             pass
         except Exception:
@@ -111,6 +123,26 @@ class MaaiServer:
                 await asyncio.to_thread(self.model.reset_runtime_state)
             finally:
                 self.active = False
+
+    @staticmethod
+    async def read_frames(socket, frames):
+        seq = 0
+        try:
+            async for message in socket:
+                try:
+                    samples = decode_frame(message)
+                except ValueError as error:
+                    await socket.close(1003, str(error))
+                    return
+                seq += 1
+                if frames.full():
+                    while not frames.empty():
+                        frames.get_nowait()
+                frames.put_nowait((seq, samples))
+        finally:
+            while not frames.empty():
+                frames.get_nowait()
+            frames.put_nowait(None)
 
 
 async def main(port):

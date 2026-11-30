@@ -84,6 +84,12 @@ export function expertInput(brief, turns, last, plan) {
 
 export {goalVoiceEvents, hasAudibleReply};
 
+function asksOnlyPrice(text) {
+  const question=text.trim().replace(/^(?:はい[、,]?\s*(?:でも)?)/u,'').replace(/[。？?！!]+$/u,'');
+  return !/[。、,，？?！!\n]|予約|アポ|日程|日時|来て|希望|訪問を/u.test(question) &&
+    /(?:いくら|何円|無料|有料)(?:ですか|でしょうか|になりますか)?$|(?:価格|料金|値段|費用|金額|代|費)(?:は|を教えて(?:ください)?)$/u.test(question);
+}
+
 // All transports, timers and events belong to a single mounted desk.
 export function createDesk(update, audioRef) {
   let current = null;
@@ -127,8 +133,17 @@ export function createDesk(update, audioRef) {
             return;
           }
           if (s.control.listening && kind==='guidance') return;
-          sendGoalVoice(s,text,kind,next);
-          if (kind==='guidance' && answer && s.goalTurn) recoverReply(s,s.goalTurn,answer);
+          if (kind==='guidance' && answer && s.goalTurn) {
+            const turn=s.goalTurn;
+            // Once Live is answering a price question, the operator's next step
+            // must not interrupt that answer. Recovery still covers a partial price.
+            const alreadySpeaking=turn.priceOnly && /円|無料|無償/.test(answer) && s.fragments.some(f=>
+              f.role==='assistant' && f.start>=turn.end && f.text.trim() && !f.inaudible && !f.playbackSuppressed);
+            if (!alreadySpeaking) sendGoalVoice(s,text,kind,next);
+            recoverReply(s,turn,answer);
+          } else {
+            sendGoalVoice(s,text,kind,next);
+          }
         },
       });
     } else publish({goalProgress:null});
@@ -335,7 +350,7 @@ export function createDesk(update, audioRef) {
     const context = goalTurnContext(s.fragments, s.brief.proactive);
     if (!context) return;
     const {last} = context;
-    s.goalTurn={end:last.end,revision:s.flow.revision,received:s.lastCaptionAt ?? performance.now()};
+    s.goalTurn={end:last.end,revision:s.flow.revision,received:s.lastCaptionAt ?? performance.now(),priceOnly:asksOnlyPrice(last.text)};
     // Reuse the managed Luna answer for an isolated product query when the
     // generated plan already identifies a corresponding question stage.
     const delegation=s.delegatedTurn;

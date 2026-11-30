@@ -241,3 +241,23 @@ test('最新の質問への答えが無音なら読み上げを一度だけ依�
   tick(500);
   assert.deepEqual(replies(),[move.reply]);
 });
+
+test('価格だけを尋ねた相手への発話中は次の訪問提案を送らず、明示した訪問希望には進行指示を送る', async t=>{
+  const {sent,tick,flush,caption,move}=await practiceCall(t);
+  move.next='訪問を希望するか確認する';
+  const sentNext=()=>sent.filter(e=>e.content?.includes(move.next));
+  const recovery=()=>sent.filter(e=>e.type==='session.commentary.append');
+
+  caption(true,800,'浄水器の本体価格はいくらですか？');
+  caption(false,1000,'本体価格は');
+  tick(1250);await flush();
+  assert.equal(sentNext().length,0);
+  caption(false,1800,'税込198,000円です。');
+  tick(700);await flush();
+  assert.equal(recovery().length,0);
+
+  caption(true,3600,'訪問をお願いします。本体価格はいくらですか？');
+  caption(false,3800,'本体価格は税込198,000円です。');
+  tick(1300);await flush();
+  assert.equal(sentNext().length,1);
+});
