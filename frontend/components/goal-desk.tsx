@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -36,7 +36,7 @@ export function VisitConditions({ visit, onChange, disabled }: {
     <summary>事業者と訪問条件</summary>
     <div className="visit-fields">{fields.map(([key, label, max]) => <div key={key}>
       <Label htmlFor={"visit-" + key}>{label}</Label>
-      <Input id={"visit-" + key} value={visit[key]} maxLength={max} disabled={disabled}
+      <Input id={"visit-" + key} name={key} autoComplete="off" value={visit[key]} maxLength={max} disabled={disabled}
         onChange={e => onChange({ ...visit, [key]: e.target.value })}/>
     </div>)}</div>
   </details>;
@@ -45,40 +45,62 @@ export function VisitConditions({ visit, onChange, disabled }: {
 export function GoalSteps({plan, progress, sessionOpen, busy, disabled, generate}: {
   plan: GoalPlan; progress: GoalProgress | null; sessionOpen: boolean; busy: boolean; disabled: boolean; generate: () => void
 }) {
+  const currentStep = plan.steps.find(step => step.id === progress?.stepId);
+  const nextAction = progress ? progress.next : plan.steps[0]?.next;
+
   return <section className="goal-steps" aria-labelledby="goal-plan-title">
     <div className="section-head">
-      <h3 id="goal-plan-title">商談のステップ</h3>
-      <span className="hint">{plan.source === "luna" ? "Lunaの計画" : "端末の計画"}</span>
+      <h3 id="goal-plan-title">商談ステップ</h3>
+      <span className="goal-source hint">{plan.source === "luna" ? "Lunaの計画" : "端末の計画"}</span>
     </div>
-    <ol>{plan.steps.map(step => <li key={step.id} aria-current={progress?.stepId === step.id ? "step" : undefined}>
-      <details>
-        <summary>{step.title}</summary>
-        <dl className="observations"><div><dt>完了の目安</dt><dd>{step.criterion}</dd></div>
-          <div><dt>次に確認すること</dt><dd>{step.next}</dd></div></dl>
-      </details>
-    </li>)}</ol>
+    <ol className="goal-timeline" role="list">
+      {plan.steps.map((step, index) => {
+        const current = step.id === currentStep?.id;
+        return <li key={step.id} aria-current={current ? "step" : undefined}>
+          <details>
+            <summary className="goal-step-summary">
+              <span className="step-number" aria-hidden="true">{index + 1}</span>
+              <span className="step-title">{step.title}</span>
+              {current && <span className="step-current" aria-hidden="true">現在</span>}
+            </summary>
+            <dl className="observations goal-step-detail">
+              <div><dt>完了の目安</dt><dd>{step.criterion}</dd></div>
+              <div><dt>次に確認すること</dt><dd>{step.next}</dd></div>
+            </dl>
+          </details>
+        </li>;
+      })}
+    </ol>
+    {progress ? (
+      <dl className="observations goal-progress" aria-live="polite">
+        <div><dt>現在のステップ</dt><dd>{currentStep?.title ?? "進行を確認中"}</dd></div>
+        {nextAction && <div className="goal-next"><dt>次に確認すること</dt><dd>{nextAction}</dd></div>}
+        {progress.evidence && <div><dt>判断の根拠になった発言</dt><dd>{progress.evidence}</dd></div>}
+        {progress.analysis && <div><dt>進行の判定</dt><dd>{progress.analysis}</dd></div>}
+        {plan.kind === "visit" && <div><dt>予約状況</dt><dd id="booking-status">{progress.bookingStatus || "未確定"}</dd></div>}
+      </dl>
+    ) : nextAction && (
+      <dl className="observations goal-next">
+        <div><dt>最初にすること</dt><dd>{nextAction}</dd></div>
+      </dl>
+    )}
     {!sessionOpen && <Button type="button" size="sm" variant="outline" disabled={disabled || busy} onClick={generate}>
       {busy ? "計画を準備中…" : "Lunaで計画を作成"}
     </Button>}
-    {progress && <dl className="observations goal-progress" aria-live="polite">
-      <div><dt>現在のステップ</dt><dd>{plan.steps.find(s => s.id === progress.stepId)?.title ?? "進行を確認中"}</dd></div>
-      {progress.evidence && <div><dt>判断の根拠になった発言</dt><dd>{progress.evidence}</dd></div>}
-      {progress.next && <div><dt>次に確認すること</dt><dd>{progress.next}</dd></div>}
-      {progress.analysis && <div><dt>進行の判定</dt><dd>{progress.analysis}</dd></div>}
-      {plan.kind === "visit" && <div><dt>予約状況</dt><dd id="booking-status">{progress.bookingStatus || "未確定"}</dd></div>}
-    </dl>}
   </section>;
 }
 
 type Booking = VisitSlot & {slotId:string; name:string; address:string};
 type Ledger = {slots: VisitSlot[]; bookings: Booking[]};
-export function useVisitLedger(active: boolean, bookingStatus?: string) {
+export function useVisitLedger(active: boolean) {
   const [data, setData] = useState<Ledger>({ slots: [], bookings: [] });
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
   const version = useRef(0);
   const refresh = useCallback(async (signal?:AbortSignal) => {
     const current = ++version.current;
+    setLoading(true);
     try {
       const res = await fetch("/api/visits", { cache: "no-store", signal });
       if (!res.ok) throw new Error("訪問予約台帳を読み込めませんでした。");
@@ -96,6 +118,8 @@ export function useVisitLedger(active: boolean, bookingStatus?: string) {
         setLoaded(false);
       }
       return null;
+    } finally {
+      if (version.current === current) setLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -104,58 +128,100 @@ export function useVisitLedger(active: boolean, bookingStatus?: string) {
     const onFocus = () => { void refresh(); };
     window.addEventListener("focus", onFocus);
     return () => { version.current++; window.removeEventListener("focus", onFocus); };
-  }, [active, refresh, bookingStatus === "予約確定"]);
-  return { data, error, loaded, refresh };
+  }, [active, refresh]);
+  return { data, error, loaded, loading, refresh };
 }
 
-export function VisitLedger({ledger, disabled}: { ledger: ReturnType<typeof useVisitLedger>; disabled: boolean }) {
+export function VisitLedgerPage() {
+  const ledger = useVisitLedger(true);
   const [date, setDate] = useState("");
   const [staff, setStaff] = useState("");
   const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState("");
-  async function addSlot(e: React.FormEvent) {
-    e.preventDefault();
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+
+  async function addSlot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
     const start = new Date(date + ":00+09:00");
-    if (!(start.getTime() > Date.now()) || !staff.trim()) {
-      setResult("将来の訪問日時と担当者を入力してください。");
-      return;
+    const startInput = form.elements.namedItem("start");
+    const staffInput = form.elements.namedItem("staff");
+    if (startInput instanceof HTMLInputElement && !(start.getTime() > Date.now())) {
+      startInput.setCustomValidity("現在より後の日時を日本時間で入力してください。");
     }
+    if (staffInput instanceof HTMLInputElement && !staff.trim()) {
+      staffInput.setCustomValidity("訪問担当者を入力してください。");
+    }
+    if (!form.reportValidity()) return;
+
     setSaving(true);
-    setResult("");
+    setMessage(null);
     try {
       const res = await fetch("/api/visits/slots", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({start: start.toISOString(), staff: staff.trim()}) });
       if (!res.ok) throw new Error((await res.text()).trim() || "空き枠を登録できませんでした。");
-      setResult("空き枠を登録しました。");
+      setMessage({ text: "空き枠を登録しました。" });
       setDate("");
       await ledger.refresh();
     } catch (err) {
-      setResult(err instanceof Error ? err.message : "空き枠を登録できませんでした。");
+      setMessage({ text: err instanceof Error ? err.message : "空き枠を登録できませんでした。", error: true });
     } finally { setSaving(false); }
   }
+
   return <section className="visit-ledger" aria-labelledby="ledger-heading">
-    <div className="section-head"><h2 id="ledger-heading">訪問予約台帳</h2>
-      <Button type="button" variant="ghost" size="sm" onClick={() => void ledger.refresh()}>台帳を更新</Button></div>
-    <p className="hint">本番の訪問枠と予約をこの端末に保存します。日時は日本時間です。</p>
-    {ledger.error && <p role="alert" className="error-note">{ledger.error}</p>}
-    <div className="ledger-columns">
-      <section><h3>空き枠</h3>
-        {ledger.data.slots.length ? <ul>{ledger.data.slots.map(slot => <li key={slot.id}>
-          <time dateTime={slot.start}>{dateLabel.format(new Date(slot.start))}</time>　{slot.staff}
-        </li>)}</ul> : <p className="hint">{ledger.loaded ? "登録済みの空き枠はありません。" : "台帳の読み込み待ち"}</p>}
-        <form className="slot-form" onSubmit={addSlot}>
-          <div><Label htmlFor="slot-start">訪問日時（日本時間）</Label><Input id="slot-start" type="datetime-local" required disabled={disabled || saving}
-            value={date} onChange={e => setDate(e.target.value)}/></div>
-          <div><Label htmlFor="slot-staff">訪問担当者</Label><Input id="slot-staff" required maxLength={80} disabled={disabled || saving}
-            value={staff} onChange={e => setStaff(e.target.value)}/></div>
-          <Button type="submit" size="sm" variant="outline" disabled={disabled || saving || !date || !staff.trim()}>空き枠を登録</Button>
+    <div className="section-head">
+      <div>
+        <h1 id="ledger-heading">訪問予約台帳</h1>
+        <p className="hint">本番の空き枠と確定した訪問をこの端末に保存します。</p>
+      </div>
+      <Button type="button" variant="outline" size="sm" disabled={ledger.loading} onClick={() => void ledger.refresh()}>
+        {ledger.loading ? "台帳を読み込み中…" : "台帳を更新"}
+      </Button>
+    </div>
+    {ledger.error && <p role="alert" className="error-note">{ledger.error}「台帳を更新」で再試行できます。</p>}
+    <div className="ledger-columns" aria-busy={ledger.loading}>
+      <section aria-labelledby="slots-heading">
+        <h2 id="slots-heading">空き枠</h2>
+        {ledger.data.slots.length > 0 && <ul className="ledger-list" role="list">
+          {ledger.data.slots.map(slot => <li key={slot.id}>
+            <time className="ledger-time" dateTime={slot.start}>{dateLabel.format(new Date(slot.start))}</time>
+            <span className="ledger-staff">{slot.staff}</span>
+          </li>)}
+        </ul>}
+        {ledger.loaded && ledger.data.slots.length === 0 && <p className="hint ledger-empty">登録済みの空き枠はありません。</p>}
+        <form className="slot-form" autoComplete="off" onSubmit={addSlot}>
+          <div className="slot-form-field">
+            <Label htmlFor="slot-start">訪問日時（日本時間）</Label>
+            <Input id="slot-start" name="start" type="datetime-local" required disabled={saving}
+              value={date} onChange={event => {
+                event.currentTarget.setCustomValidity("");
+                setDate(event.currentTarget.value);
+              }}/>
+          </div>
+          <div className="slot-form-field">
+            <Label htmlFor="slot-staff">訪問担当者</Label>
+            <Input id="slot-staff" name="staff" required maxLength={80} disabled={saving}
+              value={staff} onChange={event => {
+                event.currentTarget.setCustomValidity("");
+                setStaff(event.currentTarget.value);
+              }}/>
+          </div>
+          <Button type="submit" size="sm" variant="outline" disabled={saving}>
+            {saving ? "空き枠を登録中…" : "空き枠を登録"}
+          </Button>
         </form>
-        {result && <p role="status" className="hint">{result}</p>}
+        <div role="status">{message && !message.error && <p className="hint">{message.text}</p>}</div>
+        {message?.error && <p role="alert" className="error-note">{message.text}</p>}
       </section>
-      <section><h3>確定した訪問</h3>
-        {ledger.data.bookings.length ? <ul>{ledger.data.bookings.map(b => <li key={b.id}>
-          <time dateTime={b.start}>{dateLabel.format(new Date(b.start))}</time>　{b.staff}<br/>{b.name} 様　{b.address}
-        </li>)}</ul> : <p className="hint">{ledger.loaded ? "確定した訪問はありません。" : "台帳の読み込み待ち"}</p>}
+      <section aria-labelledby="bookings-heading">
+        <h2 id="bookings-heading">確定した訪問</h2>
+        {ledger.data.bookings.length > 0 && <ul className="ledger-list" role="list">
+          {ledger.data.bookings.map(booking => <li key={booking.id}>
+            <time className="ledger-time" dateTime={booking.start}>{dateLabel.format(new Date(booking.start))}</time>
+            <span className="ledger-staff">{booking.staff}</span>
+            <p className="ledger-address">{booking.name} 様　{booking.address}</p>
+          </li>)}
+        </ul>}
+        {ledger.loaded && ledger.data.bookings.length === 0 && <p className="hint ledger-empty">確定した訪問はありません。</p>}
       </section>
     </div>
   </section>;

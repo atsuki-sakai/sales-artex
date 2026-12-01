@@ -1,10 +1,12 @@
-# Sales Artex 商談デスク
+# Sales Artex
 
-商材と商談の目的、相手について分かっていることを入力すると、日本語のAI営業担当がマイク越しに商談を進めます。初期設定は架空の高級浄水器「澄音」の訪問アポイントです。商談ステップ、判断の根拠となった顧客の言葉、次に確認する一点、予約状況を同じ画面で確認できます。
+[日本語](README.ja.md)
 
-## 起動する
+Sales Artex is a local workspace for Japanese-language sales conversations. Rehearse by text, talk with GPT-Live, test answers against product materials and visit availability, and manage visit bookings.
 
-Go 1.23以降とNode.js 22.13以降を使います。リポジトリのルートで実行してください。nvmを利用している場合は最初に `nvm use` でNodeを切り替えます。
+## Run locally
+
+Install Go 1.23+ and Node.js 22.13+. If you use nvm, run `nvm use` first. From the repository root:
 
 ```sh
 npm --prefix frontend ci
@@ -12,112 +14,35 @@ npm --prefix frontend run build
 go run .
 ```
 
-[商談デスクを開く](http://127.0.0.1:8787)。ポートを変更する場合は `PORT=8788 go run .` で起動します。GoがNext.jsの静的ビルドとAPIを同じポートから配信します。画面を変更した後はフロントを再ビルドしてください。
+Go serves the Next.js static build and the API on the same local port. Rebuild the frontend after making UI changes.
 
-### まずテキストで試す
+## Open a workspace
 
-初期設定のまま「テキストで試す」を押し、顧客役で次のように話します。応答と練習予約は端末内で処理します。マイクやAPIキーは不要です。
+- [Sales desk · 商談デスク](http://127.0.0.1:8787/) runs text practice and voice conversations.
+- [Reference answer test · 参照回答テスト](http://127.0.0.1:8787/reference/) tests one question against pasted material and optional visit slots. With no API key, the page previews sources. [Try the fictional example](docs/guide.md#test-reference-based-answers)
+- [Visit ledger · 訪問予約台帳](http://127.0.0.1:8787/visits/) registers actual availability and lists confirmed visits. [Booking guide](docs/guide.md#accept-real-visit-bookings)
 
-| 顧客役の発言例 | 商談デスクの動き |
-|---|---|
-| 「交換フィルターはいくらですか？」 | 架空の商品資料にある税込13,200円を案内 |
-| 「自宅に来てほしい」→「1番でお願いします」 | 直近の土曜日の練習枠から日時を選択 |
-| 「住所は東京都世田谷区架空町1-23」「名前は山田太郎」 | 日時・訪問目的・住所・訪問費等を復唱 |
-| 「ちょっと待って、午前は無理でした」→「2番でお願いします」 | 午前の候補を取り消し、午後の内容で再確認 |
-| 復唱が終わって「はい、お願いします」 | 「練習で確定」と表示。実際の訪問依頼は発生しません |
+## Try a conversation
 
-### 自分のゴールと訪問枠を使う
+- **Text practice:** Keep the sample scenario and choose **テキストで試す**. Enter `交換フィルターはいくらですか？` to ask about the replacement filter. Practice runs locally and requires neither a microphone nor an API key.
+- **Voice:** Create a root `.env` from [`.env.example`](.env.example), or edit your existing `.env`. Set `OPENAI_API_KEY` to a key with GPT-Live and Decisions access. Reload the desk, choose **音声で商談を開始**, and grant microphone access. The [user guide](docs/guide.md#start-a-voice-conversation) covers microphone setup and voice controls.
 
-1. 「商材と案内できる内容」「今回の目的」に実際の商品資料と商談のゴールを入力します。「Lunaで計画を作成」を押すと、各ステップと完了の目安を事前に確認できます。Lunaには下記のAPI設定が必要です。
-2. 訪問営業では「事業者と訪問条件」に、事業者名、案内担当の名称、対象エリア、目的、所要時間、訪問費を入力します。
-3. 実際の訪問を受け付ける営業担当者は「訪問予約台帳」で日本時間の空き枠と担当者を登録し、「音声商談で本番の訪問予約を受け付ける」を選びます。初期状態の音声商談は練習用です。
-4. 「音声で商談を開始」を押すと、すぐにマイクの接続準備を始めます。事前に作成した計画があれば使います。未作成なら端末の計画で始め、並行してLunaに計画を依頼します。最初の発言前に届いた同種の計画はその通話に反映し、その後は相手の発言に合わせてステップを更新します。
-5. 本番での予約には訪問内容の復唱、その直後の明示了承、台帳への保存成功が必要です。確定した日時と訪問先は「確定した訪問」で確認できます。台帳はこの端末の `.env.sales-artex/visits.json` に保存します。外部カレンダーへの同期や電話発信は行いません。
+Voice visits start in practice mode. Enable real bookings from the sales desk when ready.
 
-### GPT-Liveで会話する
+## Documentation
 
-1. プロジェクト直下の `.env` をエディタで開きます。まだファイルがない場合は、同じ場所にある `.env.example` を `.env` という名前でコピーしてください。
-2. `OPENAI_API_KEY=` の右側に、GPT-Liveを利用できるOpenAIプロジェクトのAPIキーを貼り付けて保存します。
-3. 商談デスクを再読み込みし、「APIキー設定済み」と表示されることを確認します。サーバーが停止中の場合は、プロジェクト直下で `go run .` を実行してください。
+- [User and developer guide](docs/guide.md) covers reference answer testing, visit bookings, MaAI, and the code layout.
+- [Voice architecture and cost estimates](docs/realtime.md) records the Live integration and evaluation approach.
+- [Japanese voice trial](docs/voice-trial-2026-11-24/report.md) includes the results, audio samples, and CSV data.
+- [ARTEX architecture notes](docs/artex.md) documents the upstream design that informed the project.
 
-シェルで同名の環境変数を設定している場合は、その値が優先されます。`PORT` を変更したときはGoサーバーを再起動し、新しいポートで商談デスクを開いてください。
-
-[音声用の商談デスクを開く](http://127.0.0.1:8787)。商談相手の了解を得て「音声で商談を開始」を押し、マイクを許可します。相手がマイクに話すと、AIの声がスピーカーから返ります。ヘッドセットを使うと回り込みを抑えられます。
-
-- 挨拶に答えても「顧客」の字幕が出ないときは、「使用するマイク」の入力レベルを見ながら話してください。反応がなければ、そのまま内蔵マイクやヘッドセットのマイクを選び直せます。通話とそれまでの会話は続きます。入力音を検出していて字幕が届いていないときは、その状態を同じ欄に表示します。開始前は「マイクを確認（6秒）」で端末内の入力を確かめられます。
-- **AIから挨拶を始める**を有効にすると、AI担当が先に名乗り、話を続けてよいか尋ねます。相手が先に話し始めた場合はその発言を優先します。
-- **話の途中でも質問できます。** 説明中の「はい」だけなら説明を続け、続けて「でも費用は？」と言われたら発言を譲ります。MaAI接続時は、どちらの発話が続きそうかという予測を音響と字幕の判定に加えます。「ちょっと待って」は割り込みとして扱い、一時停止の依頼は発言の意味も確認して待機します。
-- 「少し黙って聞いて」と伝えるとマイクを開いたままAIの再生を止めます。新しい質問や再開の依頼で会話に戻ります。待機中は画面の「会話を再開」も使えます。通話全体を明確に終了する依頼を認識すると、接続を閉じます。
-- 「AIから挨拶を始める」のチェックを外すと、相手の声で推論を開始します。このモードでは入出力の字幕が15秒途切れると待機に入ります。
-- 「終了」で最終利用秒数とマイクの解放を確認できます。ブラウザは開始から15分で終了をリクエストします。タブの休止や通信断をまたぐ厳密な請求上限は提供しません。
-- 営業回答の推論を使う場合は、`.env` に `SALES_EXPERT_MODEL=gpt-6-luna` を設定し、商談デスクを再読み込みします。比較や複数条件の質問をGPT-LiveがLunaに委譲し、登録資料に基づく回答を音声で伝えます。挨拶や資料にある単一料金への質問はGPT-Liveが直接応じます。入力字幕から待機・再開・終了を判定するDecisionsは設定にかかわらず動きます。
-
-### MaAIで発話の間を判定する
-
-Apple SiliconのMacでは、HomebrewのPortAudioとuvを使います。Goサーバーと別のターミナルで起動し、モデルの準備後に音声商談を始めます。初回はモデルの取得が入ります。
-
-```sh
-brew install portaudio
-uv run --python cpython-3.12-macos-aarch64-none tools/maai_server.py
-```
-
-商談中に「MaAIで話者交替を解析中」と表示されます。MaAIは同じ端末の `127.0.0.1:8790` で起動し、マイクとAIの再生音を処理します。追加のクラウドAPI料金はかかりません。MaAIに接続できないときは音響と字幕で判定します。MaAIは同時に1件の商談を解析します。日本語モデルはMIT公開の `vap_jp_kyoto` を使います。 [MaAIの日本語モデル](https://huggingface.co/maai-kyoto/vap_jp_kyoto)
-
-## 構成
-
-```mermaid
-flowchart LR
-    A[Next.js / shadcn/ui 商談デスク] -->|商材・目的・事前情報・SDP| B[Go /api/session]
-    B -->|サーバー側APIキー| C[OpenAI GPT-Live-1.1]
-    A <-->|WebRTC マイクと応答音声| C
-    C -->|話者別の字幕断片| D[ブラウザの商談分析]
-    A -->|Web Audio 基本周波数・音量・間| D
-    C -->|入力字幕に対する会話制御の判定| A
-    C <-->|設定時に複雑な相談と回答案| E[OpenAI Responses / gpt-6-luna]
-    A -->|マイク・再生音| F[Go /api/maai]
-    F <-->|端末内の音声・発話継続の予測| G[MaAI]
-    F -->|予測| D
-```
-
-GoはAPIキーをサーバー側で扱います。OpenAIとの音声はブラウザからWebRTCで通し、MaAI用の音声は同一オリジンのGoを介して端末内のMaAIへ送ります。画面はNext.js App Router、React、shadcn/ui。「直近の応答待ち時間」には、顧客の発話終了からAIの声をブラウザで再生できるまでの推定秒数を表示します。割り込みで消音した時間も含み、手動で再生を止めた区間は計測から外します。内容のある回答までの時間は字幕と合わせて確認します。
-
-| 機能 | 初版の動作 |
-|---|---|
-| 声の高さ・音量 | 端末でYINに基づく基本周波数（65〜550Hz）とデジタル音量を推定。直近5秒の中央値・音量・観測率を表示。無声や欠測は「—」 |
-| テンポ・間 | 200ms以上の内部休止、発音区間数/分、有声音の長さを算出。マイクゲインや雑音の影響を受ける。区間数は単語数・モーラ数とは別の量 |
-| 商談の評価 | 発言を根拠に論点、意向、比較条件、目標の進捗を更新。事前情報は仮説として扱い、訂正に追随。音響値は話す間の参考に使う |
-| 営業回答の推論 | 端末のルールで生成した質問候補は画面に表示。Lunaを設定した場合は複雑な相談で回答案を推論し、GPT-Liveが話す。単純な返答はGPT-Liveが担当する |
-| タイミング | 音声モデルは全二重で会話を継続。字幕断片を約650msまとめて分析し、継続する発話は約2.5秒ごとにも評価。Liveに発話確定イベントがないため、遅れて到着した断片や訂正で見立てが変わる |
-| データ | 音響履歴は最大2分の数値。商談設定・字幕・MaAIの解析状態はメモリで扱い、担当者が登録した空き枠と本番の確定予約を端末の台帳に保存する。Liveは `store:false` で作成し、商談設定と音声をOpenAIへ送信する。Lunaの進行判断には登録資料、直近の発言、訪問候補、空き枠を送る |
-| 目的の達成 | 面談の希望、資料・見積もりの依頼、申込希望は本人の発言で判断する。本番の訪問予約では台帳への保存を確認し、その他の目的では会話で受けた希望を表示。ブラウザ内での対話を実装しており、電話回線は接続していない |
-
-音響計測は顧客側のマイクに対する推定です。複数人を同じマイクで収録した場合は声が混ざります。合成音での検証と実環境での精度は分けて評価します。[YINの原論文](https://doi.org/10.1121/1.1458024)・[Liveのセッション管理](https://developers.openai.com/api/docs/guides/live-conversations)
-
-### Goの変更箇所
-
-| 変更したい内容 | ファイル・パッケージ |
-| --- | --- |
-| 起動ポート、待ち受け、HTTPサーバーのタイムアウト | [main.go](main.go) |
-| 環境変数と `.env` の読み込み | [internal/config](internal/config) |
-| ブラウザ向けAPIのルート、入力検証、公開するレスポンス | [internal/desk](internal/desk) |
-| OpenAIへの接続、Liveセッションの構成、専門分析のモデル切り替え | [internal/openai](internal/openai) |
-| 営業担当の指示、挨拶、会話制御の判定基準 | [instructions.go](internal/openai/instructions.go) |
-
-## 調査と費用
-
-- [ARTEXのアーキテクチャ調査](docs/artex.md)に、REAで解析した箇所、上流コミットへの固定リンク、商談設計に応用した仕組みとライセンスを記載しました。
-- [音声API・費用・評価設計](docs/realtime.md)に、Liveと専門分析の単価、月100件・1,000件の試算、待機と終了の使い分け、録音を使った精度・遅延の検証案をまとめました。
-
-## テスト
+## Run checks
 
 ```sh
 go test ./...
 go vet ./...
 npm --prefix frontend test
 npm --prefix frontend run typecheck
-uv run --with 'numpy>=1.26,<3' --with 'websockets==15.0.1' tools/test_maai_server.py
 ```
 
-Goテストはローカルの模擬APIと一時台帳を使い、セッション生成や訪問予約の保存・競合を検証します。ブラウザ側のテストでは、相槌や割り込みに対する再生、待機後の音声復帰、商談の進行を確認します。Pythonテストでは模擬モデルを使ってMaAIとの音声フレームの受け渡しを検証します。
-
-実際のDecisionsに日本語の意味判定を問い合わせる回帰試験は、`SALES_RUN_SEMANTIC_EVAL=1 go test -run TestLiveConversationMeanings -count=1 -v ./internal/openai` で実行できます。設定したAPIキーを使用する有料の試験です。
+The [developer guide](docs/guide.md#run-additional-checks) covers optional MaAI and paid model evaluations.

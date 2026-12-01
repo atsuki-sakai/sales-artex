@@ -10,7 +10,7 @@ export type GoalProgress = {stepId:string; evidence:string; next:string; booking
 export type Workflow = {plan:GoalPlan; visit:Visit|null; slots:VisitSlot[]; practice:boolean};
 type Turn = {role:'user'|'assistant'; text:string; start:number; end:number; playbackSuppressed?:boolean};
 type DeskView = {
-  mode:'idle'|'demo'|'live'; closing:boolean; waitingForUser:boolean; readyToCall:boolean;
+  mode:'idle'|'demo'|'live'; closing:boolean; waitingForUser:boolean; readyToCall:boolean; readyToPlan:boolean;
   configText:string; status:string; usage:string; turns:Turn[]; goalProgress:GoalProgress|null;
   advisors:[string,string][]; acoustic:[string,string][]; action:string; delivery:string;
   latencyMs:number|null; expertState:string; maaiState:string; micStatus:string; canChangeMic:boolean; micLevelDbfs:number; micNeedsReconnect:boolean; micChangeError:string;

@@ -24,6 +24,7 @@ func NewHandler(port, envFile string, client *openai.Client) http.Handler {
 	mux.HandleFunc("GET /api/config", h.publicConfig)
 	mux.HandleFunc("POST /api/session", requireSameOrigin(h.createSession))
 	mux.HandleFunc("POST /api/advice", requireSameOrigin(h.advice))
+	mux.HandleFunc("POST /api/reference-answer", requireSameOrigin(h.referenceAnswer))
 	mux.HandleFunc("POST /api/goal/plan", requireSameOrigin(h.goalPlan))
 	mux.HandleFunc("POST /api/goal/advance", requireSameOrigin(h.goalAdvance))
 	mux.HandleFunc("GET /api/visits", h.visits.list)

@@ -110,19 +110,29 @@ export function MicrophoneSetup({device, select, busy, switchLive, liveLevel, li
   }
 
   return <div className="mic-setup">
-    <Label htmlFor="mic-device">使用するマイク</Label>
-    <select id="mic-device" value={device} disabled={checking || switching || (busy && !switchLive)} onChange={e => { void changeDevice(e.target.value); }}>
-      <option value="">ブラウザの既定の入力</option>
-      {device && !devices.some(d => d.deviceId === device) && <option value={device}>選択したマイク（現在見つかりません）</option>}
-      {devices.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || "マイク " + (i + 1)}</option>)}
-    </select>
-    {reconnect && switchLive && <Button variant="outline" type="button" disabled={switching} onClick={() => { void changeDevice(device); }}>マイクを再接続</Button>}
-    {changeError && <p className="hint" role="alert">{changeError}</p>}
-    {!busy && <Button id="mic-check" variant="outline" type="button" onClick={() => {
-      if (checking) { checkRef.current?.abort(); setChecking(false); setResult(""); }
-      else void check();
-    }}>{checking ? "確認を停止" : "マイクを確認（6秒）"}</Button>}
-    {(switchLive || checking) && <meter aria-label="マイクの入力レベル" min={-90} max={0} value={checking ? level : liveLevel}/>}
-    {(result || liveInput) && <p id="mic-result" className="hint" role="status">{result || liveInput}</p>}
+    <div className="mic-field">
+      <Label htmlFor="mic-device">使用するマイク</Label>
+      <select id="mic-device" name="microphone" value={device} disabled={checking || switching || (busy && !switchLive)}
+        onChange={event => { void changeDevice(event.currentTarget.value); }}>
+        <option value="">ブラウザの既定の入力</option>
+        {device && !devices.some(item => item.deviceId === device) && <option value={device}>選択したマイク（現在見つかりません）</option>}
+        {devices.map((item, index) => <option key={item.deviceId} value={item.deviceId}>{item.label || "マイク " + (index + 1)}</option>)}
+      </select>
+    </div>
+    {(live || checking) && <div className="mic-meter">
+      <Label htmlFor="mic-level">入力レベル</Label>
+      <meter id="mic-level" min={-90} max={0} value={checking ? level : liveLevel}/>
+    </div>}
+    {(!busy || (reconnect && live)) && <div className="mic-actions">
+      {reconnect && live && <Button variant="outline" size="sm" type="button" disabled={switching} onClick={() => {
+        void changeDevice(device);
+      }}>マイクを再接続</Button>}
+      {!busy && <Button id="mic-check" variant="outline" size="sm" type="button" onClick={() => {
+        if (checking) { checkRef.current?.abort(); setChecking(false); setResult(""); }
+        else void check();
+      }}>{checking ? "確認を停止" : "マイクを確認（6秒）"}</Button>}
+    </div>}
+    <p id="mic-result" className="hint" role="status">{switching ? "マイクを切り替え中…" : result || liveInput}</p>
+    {changeError && <p className="error-note" role="alert">{changeError}</p>}
   </div>;
 }
