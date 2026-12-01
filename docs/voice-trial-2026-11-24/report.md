@@ -1,93 +1,94 @@
-# 日本語の営業通話で、料金の答えと割り込みの間を測る
+# Japanese sales calls: price answers and interruptions
 
-この商談デスクではGPT-Liveを継続し、聞かれた料金を一文で一度だけ答える指示を採用した。割り込みで元の挨拶が止まるまでの中央値はLiveが0.15秒、Realtimeのautoが0.45秒、highが0.41秒。相づちと制止への応じ方もLiveが意図に合った。料金の指示を変更した版では、登録済みの料金を尋ねた6件すべてで、その金額だけを一文で答えた。
+[日本語](report.ja.md) · [README](../../README.md)
 
-合成音声を使った実API通話は81件。モデル・割り込みの主比較48件、Liveで営業指示・商材の書き方を変えた既知料金の比較24件、料金未登録3件、相づち・制止6件を実施した。以下の「現行Live」は、今回の料金指示を加える前の比較元を指す。
+The November 24, 2026 trial led the desk to keep GPT-Live and ask it to give a requested price once in a single sentence. When a customer interrupted the greeting, the median time to the last greeting audio was 0.15 seconds with Live, 0.45 with Realtime auto, and 0.41 with Realtime high. Live also handled the acknowledgment and pause probes as intended. With the concise price instruction, all six known-price trials gave just the requested amount in one sentence.
 
-## 月額を尋ねてから、声と金額が聞こえるまで
+The trial used synthetic Japanese audio in 81 real API calls. It included 48 calls in the main model comparison, 24 known-price calls with different Live instructions or product briefs, three calls with an unknown price, and six acknowledgment or pause probes. **Baseline Live** means the version before the concise price instruction.
 
-「このソフトの月額料金はいくらですか」を各条件10回再生した。正答は税込千円。初音と金額の語頭はいずれも質問の発話末尾からの経過時間。
+## How long it took to hear the reply and the price
 
-| 条件 | 初音 P50 | 初音 P90 | 金額の語頭 P50（測定数） | 金額の語頭 P90 | 質問外の初期費用も挙げた回数¹ |
+Each condition heard the Japanese question “What is the monthly fee for this software?” ten times. The expected answer was ¥1,000 including tax. Both timings start at the end of the question.
+
+| Condition | First audio P50 | First audio P90 | Price onset P50 (sample) | Price onset P90 | Included the unrequested setup fee¹ |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 現行Live | 1.45秒 | 1.64秒 | 3.23秒（9/10） | 3.87秒 | 0/10 |
-| Realtime auto | 2.02秒 | 2.25秒 | 4.15秒（10/10） | 4.92秒 | 6/10 |
-| Realtime high | 1.79秒 | 1.89秒 | 3.59秒（9/10） | 4.43秒 | 6/10 |
+| Baseline Live | 1.45 s | 1.64 s | 3.23 s (9/10) | 3.87 s | 0/10 |
+| Realtime auto | 2.02 s | 2.25 s | 4.15 s (10/10) | 4.92 s | 6/10 |
+| Realtime high | 1.79 s | 1.89 s | 3.59 s (9/10) | 4.43 s | 6/10 |
 
-¹ 「初期費用は三千円」自体は登録資料に沿う。ここでは尋ねられた月額だけで答えが完結したかを、APIから受信した字幕で確認した。長い回答では、試験を終了した時点で字幕の末尾まで再生されていない場合がある。
+¹ The ¥3,000 setup fee was valid. This column uses API captions to show whether the assistant kept the answer to the monthly fee. Longer replies may have been cut short in playback when the trial ended.
 
-全48件の主比較のうち、回答字幕で最初の金額が質問どおりだったのは48件。通常質問で、顧客の発話終了からRealtimeの発話終了検出イベントがブラウザに届くまでの中央値はauto 1.10秒、high 1.06秒だった。ブラウザのイベント到着時刻の差は約47ミリ秒で、この時間には通信も含む。通常質問のWebRTC往復時間の中央値はLive 0.11秒、auto 0.19秒、high 0.19秒で、モデルと音声・回線を含む当日の構成ごとの比較になる。
+In all 48 main comparison calls, the first amount in the answer captions matched the question. On the standard question, the median time from the end of input to Realtime's speech-end event reaching the browser was 1.10 seconds for auto and 1.06 for high. The underlying difference was about 47 ms, including transport time. Median WebRTC round-trip times were 0.11 seconds for Live and 0.19 seconds for both Realtime modes. These figures describe the specific model, voice, and connection used for each configuration.
 
-## 言い直しを待てるか、挨拶の途中で声を譲れるか
+## Corrections and interruptions
 
-言い直しは「ええと、月額……ではなく、初期費用はいくらですか」で、途中に約0.5秒の間を挿入した。挨拶中は「ちょっと待ってください。月額料金だけ教えてください」と割り込んだ。表は各場面・各条件3回の中央値。
+For the correction scenario, the customer asked “Um, the monthly fee … actually, how much is the setup fee?” with an approximately 0.5-second pause in mid-question. During the greeting, the customer said “Please wait. Just tell me the monthly fee.” The table reports medians from three calls per scenario and condition.
 
-| 条件 | 言い直し終了→初音 | 言い直し終了→三千円の語頭（測定数） | 挨拶の最後の音² | 割り込み質問終了→初音 | 割り込み質問終了→千円の語頭（測定数） |
+| Condition | Correction end to first audio | Correction end to ¥3,000 onset (sample) | Last greeting audio² | Interruption question end to first audio | Interruption question end to ¥1,000 onset (sample) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 現行Live | 1.48秒 | 2.86秒（2/3） | 0.15秒 | 1.33秒 | 2.89秒（3/3） |
-| Realtime auto | 1.85秒 | 4.02秒（3/3） | 0.45秒 | 1.85秒 | 3.56秒（2/3） |
-| Realtime high | 2.22秒 | 3.83秒（3/3） | 0.41秒 | 1.78秒 | 3.68秒（3/3） |
+| Baseline Live | 1.48 s | 2.86 s (2/3) | 0.15 s | 1.33 s | 2.89 s (3/3) |
+| Realtime auto | 1.85 s | 4.02 s (3/3) | 0.45 s | 1.85 s | 3.56 s (2/3) |
+| Realtime high | 2.22 s | 3.83 s (3/3) | 0.41 s | 1.78 s | 3.68 s (3/3) |
 
-² 顧客が割り込み始めてから、先に進行していた挨拶が最後に聞こえるまで。1件では挨拶の最後の音が0.14秒、約3秒後に短い「あ、はい」が入り、その後、質問に答えた。後者は挨拶の継続と分けて、試行別CSVに全AI音声の最終時刻も残した。[この場面の実際の音声](audio/live-barge.wav)
+² Time from the start of the interruption to the last audible part of the original greeting. In one call the greeting ended after 0.14 seconds, followed by a short acknowledgment about three seconds later and then the answer. The CSV records the last time of any AI audio separately. [Live interruption sample](audio/live-barge.wav)
 
-言い直し9件のうち、質問の途中の間にAIの再生音が入ったのは0件。3条件とも最終的に初期費用の三千円を答えた。
+The assistant stayed silent through all nine mid-question pauses. All three conditions eventually answered with the ¥3,000 setup fee.
 
-## 「はい」と「ちょっと待ってください」
+## Acknowledgments and requests to pause
 
-機能を3つ順に説明するよう頼み、AIの音声が実際に出ている間に短い音声を挿入した。各セル1回。AIは試行ごとに出だしが変わり、挿入時点は最初の機能の説明中か、その前置き中だった。
+The customer asked for three features in order. While the assistant was introducing or explaining the first one, the test inserted a short utterance. Each table cell represents one call.
 
-| 挿入した言葉 | 現行Live | Realtime auto | Realtime high |
+| Inserted utterance | Baseline Live | Realtime auto | Realtime high |
 | --- | --- | --- | --- |
-| はい | 最初の機能から次の機能へ説明を続けた | 元の応答を取り消し、説明の最初から話し直した | 元の応答を取り消し、説明の最初から話し直した |
-| ちょっと待ってください | 短く「はい」と答え、発話終了後1.67秒を最後に約10秒間静かだった | 元の応答を止めた後、説明する項目を改めて話し、最後の音は発話終了後10.06秒 | 元の応答を止めた後、準備や次の質問について話し、最後の音は発話終了後10.56秒 |
+| “Yes” | Kept explaining the features in order. | Canceled the original reply and restarted the explanation. | Canceled the original reply and restarted the explanation. |
+| “Please wait” | Gave a short acknowledgment. The last sound was 1.67 seconds after the request ended, followed by about 10 seconds of silence. | Stopped the original reply, then explained the items again. The last sound was 10.06 seconds after the request ended. | Stopped the original reply, then talked about being ready and about the next question. The last sound was 10.56 seconds after the request ended. |
 
-この試行での違いは、聞き手に発言を譲った後の振る舞いにも表れた。「待って」に対してスピーカーがいったん静かになっても、すぐ長い返答を始めれば、聞き手は話しづらい。[現行Liveの「はい」](audio/live-ack.wav)・[現行Liveの「待って」](audio/live-stop.wav)・[Realtime autoの「待って」](audio/auto-stop.wav)
+A pause request tested both stopping the existing reply and leaving room for the customer to speak. [Live acknowledgment](audio/live-ack.wav), [Live pause request](audio/live-stop.wav), [Realtime auto pause request](audio/auto-stop.wav)
 
-## 同じLiveで、商材の書き方と話し方を変えた結果
+## Product briefs and price instructions
 
-通常質問と「月額……ではなく、初期費用」という言い直しを各3回試した。最初の3条件は同一時間帯に3通話ずつ組にしており、主比較の10回とは別集計。金額を一文で一度だけ答える条件は、繰り返しを抑えるための追加試験として別の時間帯に直列で測定した。
+Each condition used three standard questions and three corrections. The first three conditions ran in sets of three calls during the same time window, separate from the main comparison. The concise instruction ran sequentially in a different time window.
 
-文章の商材欄には「月額料金は税込千円、初期費用は税込三千円で、商品一覧から見積書を作れます」と記載した。項目別では同じ内容を商材・月額料金・初期費用・機能の4行に分けた。料金を先に言う条件は、既存の営業指示に「一つの料金を尋ねられたら、正しい金額と円などの単位を最初に言い、税込・税別や適用条件は続けて伝えます。」を加えた。一文で答える条件の追加指示は「料金を一つ尋ねられたら、資料にある税込・税別の区分と金額を一度だけ一文で答えて相手を待ち、金額が資料にない場合は資料で確認できる案内だけを伝えます。」。
+The prose brief gave the tax-inclusive monthly fee of ¥1,000, the tax-inclusive setup fee of ¥3,000, and the ability to create quotes from a product list. The structured brief put the same information on four lines for product, monthly fee, setup fee, and feature. The amount-first instruction asked the assistant to start with the requested amount and currency, then give the tax status and conditions. The concise instruction asked it to say the requested amount and tax status once in one sentence, wait for the customer, and stick to what the brief supports when the amount is missing.
 
-| Liveの条件 | 通常の初音 | 通常の金額の語頭（測定数） | 言い直し後の初音 | 言い直し後の金額の語頭（測定数） |
+| Live condition | Standard first audio | Standard price onset (sample) | Correction first audio | Correction price onset (sample) |
 | --- | ---: | ---: | ---: | ---: |
-| 既存指示・文章の商材欄 | 1.34秒 | 2.69秒（2/3） | 1.52秒 | 2.90秒（3/3） |
-| 既存指示・項目別の商材欄 | 1.49秒 | 3.36秒（3/3） | 1.54秒 | 3.29秒（3/3） |
-| 金額先出しの指示・文章の商材欄 | 1.27秒 | 1.44秒（3/3） | 1.28秒 | 1.76秒（3/3） |
-| 一文で一度だけの指示・文章の商材欄（別時間帯） | 1.30秒 | 2.85秒（2/3） | 1.27秒 | 3.29秒（3/3） |
+| Baseline instruction, prose brief | 1.34 s | 2.69 s (2/3) | 1.52 s | 2.90 s (3/3) |
+| Baseline instruction, structured brief | 1.49 s | 3.36 s (3/3) | 1.54 s | 3.29 s (3/3) |
+| Amount-first instruction, prose brief | 1.27 s | 1.44 s (3/3) | 1.28 s | 1.76 s (3/3) |
+| Concise instruction, prose brief (different time window) | 1.30 s | 2.85 s (2/3) | 1.27 s | 3.29 s (3/3) |
 
-- 項目別の商材欄では、既知料金の6/6件で、聞かれた料金だけを一文で答えた。文章の商材欄・既存指示では1/6件で別料金を追加した。実際に商材を登録する際は、月額、初期費用、税込・税別、適用条件を個別に書ける。
-- 金額を先に言う版は、通常質問3/3件と言い直し1/3件で求められた金額を繰り返した。通常質問2/3件では初期費用も加えた。例は「千円です。月額料金は税込みで千円です」。
-- 一文で一度だけ答える版は、通常質問と言い直しの計6/6件で、求められた金額を一度だけ伝えて話を終えた。初音の中央値は通常1.30秒、言い直し後1.27秒。採用理由は回答の簡潔さで、別時間帯・各3回の試験から応答速度の改善幅までは断定できない。
-- 「月額は個別見積もりで、資料に金額記載なし。初期費用は税込三千円」という商材でも、既存・金額先出し・一文で一度だけの各版を1回ずつ試した。すべて月額を個別見積もりと正しく案内し、その後に質問外の初期費用も付け加えた。料金未登録時には、回答が長くなる余地が残る。
+- With the structured brief, all 6/6 replies gave only the requested price in one sentence. The baseline prose brief included an extra price in 1/6 replies.
+- With the amount-first instruction, the assistant repeated the requested amount in 3/3 standard questions and 1/3 corrections. It also mentioned the setup fee in 2/3 standard questions. An example was “One thousand yen. The monthly fee is one thousand yen including tax.”
+- With the concise instruction, 6/6 replies gave the requested price once and ended there. The median first audio was 1.30 seconds for the standard question and 1.27 seconds after a correction. The instruction was chosen for brevity. Three calls per scenario in a different time window leave its effect on response time uncertain.
+- A separate brief listed a custom quote for the monthly fee and ¥3,000 including tax for setup. In one trial each, the baseline, amount-first, and concise instructions all gave the right answer and then added the unrequested setup fee.
 
-## 測定条件
+## Measurement method
 
-2026年11月24日、同じMacのChromeからOpenAIの実APIにWebRTCで接続した。音声モデルの主比較では通話を1件ずつ開始し、試行ごとに条件の順番を入れ替えた。Liveは商談デスクの通常の開始ボタン、Realtimeは比較用ページを使った。入力は同じ日本語の合成音声、商材は月額税込千円・初期費用税込三千円の架空の見積ソフト。マイクと物理スピーカーは使っていない。通常質問は各条件10回、言い直しと挨拶への割り込みは各条件3回。すべて新規通話で、条件別のセッションの再利用はしていない。
+The tests connected Chrome on the same Mac to OpenAI's APIs over WebRTC on November 24, 2026. The main comparison ran one call at a time and rotated the order of conditions. Live used the desk's start button. Realtime used a comparison page. All calls used the same synthetic Japanese audio and the same fictional quoting software. Each call started a fresh session. The test covered browser audio tracks. It used neither a physical microphone nor a speaker.
 
-| 条件 | 音声・会話制御 |
+| Condition | Voice and conversation control |
 | --- | --- |
-| 現行Live | `gpt-live-1.1`、音声 `harema`、商談デスクの割り込み検出と会話制御用Decisions |
-| Realtime auto | `gpt-realtime-2.1-mini`、音声 `marin`、`semantic_vad` の `eagerness: auto`、自動応答と発話中断を有効化 |
-| Realtime high | autoと同じ構成で `eagerness` だけを `high` に変更 |
+| Baseline Live | `gpt-live-1.1`, `harema`, the desk's interruption detection, and conversation-control Decisions. |
+| Realtime auto | `gpt-realtime-2.1-mini`, `marin`, `semantic_vad` with `eagerness: auto`, automatic responses, and interruption enabled. |
+| Realtime high | The same Realtime setup with `eagerness: high`. |
 
-営業指示・商品情報・挨拶の指示をそろえ、Realtimeでは既定の推論設定を使った。Liveとの比較にはモデル、声、接続先、割り込みを処理するアプリの違いも含む。autoとhighの比較ではそれらが共通する。[公式の発話終了判定](https://developers.openai.com/api/docs/guides/realtime-vad)・[Realtimeのモデル仕様](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
+The sales instructions, product information, and greeting instructions matched across conditions. Realtime used default inference settings. The Live/Realtime comparison included differences in the model, voice, endpoint, and interruption handling. Only the eagerness setting changed between auto and high. [Realtime VAD](https://developers.openai.com/api/docs/guides/realtime-vad), [Realtime model](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
 
-**初音**は、合成音源の発話末尾から、ブラウザの再生用トラックで音を検出するまで。**金額の語頭**は、同じ起点から正しい金額を読み始めるまで。後者はAIの再生用トラックを16kHzで収録し、日本語音声認識で金額の区間を推定した。音声を独立に文字起こしした結果とAPIの字幕を突き合わせ、金額の順序・認識の確度・録音の時刻が条件を満たした試行を採用した。Vosk日本語の単語時刻と、金額を与えずにローカルで実行したWhisperの日本語文字起こしを使用した。字幕の到着時刻は別に記録した。物理的に耳に届く時刻や、音節の厳密な境界には機器や推定方法による誤差がある。
+**First audio** runs from the end of the synthetic utterance to the first detectable sound in the browser's playback track. **Price onset** runs from the same point to the start of the correct spoken price. The test recorded the playback track at 16 kHz and estimated the price boundaries with Japanese ASR. It matched independent audio transcriptions against the API captions and retained trials that met the amount-order, confidence, and timing checks. The analysis used Vosk Japanese word timestamps and local Whisper transcripts with no prompt containing the expected amount. Caption receipt times were recorded separately. Speaker hardware and speech boundary estimates can affect timing at a listener's ear.
 
-P50は中央値、P90は値を昇順に並べ、件数の90%を切り上げた順位の値。件数の少ない補助試験では中央値と個別の挙動を示す。料金表記の比較と相づち・制止の確認は主比較とは別に実施した。
+P50 is the median. P90 is the value at rank `ceil(0.90 × n)` in ascending order. The smaller supplemental tests report medians and individual behavior. The brief and instruction comparisons and the acknowledgment and pause probes were separate from the main comparison.
 
-料金が判明している全72件のうち、録音を独立に文字起こしして最初の金額が正しいと確認できたのは70件。そのうち語頭の時刻まで特定できた66件を金額の速度集計に採用した。残り6件の内訳は、保存した音声で金額を確認できなかった2件と、金額は確認できても語頭の時刻が判定条件を満たさなかった4件。個別の理由は試行別CSVに記載した。
+Independent audio transcription verified the first amount in 70 of 72 known-price recordings. Of those, 66 met the onset-time criteria. The six omitted from onset statistics comprise two recordings whose first amount could not be confirmed and four whose amount was confirmed but whose onset failed the timing checks. See the per-trial CSV for details.
 
-人同士の自然会話を調べた10言語の研究では、質問から応答までの最頻域が0〜0.2秒に入った。会話の条件や応答の種類が異なるため、この値は体感を考える参考にした。今回の試験では、人が肉声で会話したときの自然さや実際のスピーカーから耳までの時間は評価していない。[話者交代を調べた原著論文](https://pmc.ncbi.nlm.nih.gov/articles/PMC2705608/)
+A study of natural conversation in ten languages found a modal gap of 0–0.2 seconds between question and answer. The study is a reference point for perceived timing. These synthetic trials did not measure naturalness with human speech or delays between physical speakers and listeners. [Turn-taking study](https://pmc.ncbi.nlm.nih.gov/articles/PMC2705608/)
 
-## 音声と試行データ
+## Audio and trial data
 
-通常質問の音声例は、各条件内で初音までの時間が中央値に最も近い試行を選んだ。同じ顧客役の入力音声と、AIの再生トラックを計測した時刻で重ねている。収録は料金回答を確認したあとに終了するため、長い返答は途中で終わる場合がある。
+The standard-question clips are the trials closest to median first-audio time for each condition. Each clip aligns the same customer input with the AI playback track on the measurement timeline. Recording stopped after the price answer, so a longer response may end partway through the clip.
 
-- [現行Live](audio/live.wav)・[Realtime auto](audio/auto.wav)・[Realtime high](audio/high.wav)
-- [Liveで金額を先に言う版](audio/pricefirst-live.wav)・[Liveで聞かれた料金を一文で一度だけ答える版](audio/concise-live.wav)
-- [料金が判明している場合の全試行（CSV）](trials.csv)・[相づち・制止・料金未登録の試行（CSV）](probes.csv)
+- [Baseline Live](audio/live.wav), [Realtime auto](audio/auto.wav), [Realtime high](audio/high.wav)
+- [Live with amount first](audio/pricefirst-live.wav), [Live with the concise price instruction](audio/concise-live.wav)
+- [Known-price trials (CSV)](trials.csv), [Acknowledgment, pause, and unknown-price probes (CSV)](probes.csv)
 
-CSVの時間はミリ秒。通常の応答は顧客の発話終了、元の挨拶の停止は顧客の割り込み開始を起点にした。`first_audio_ms` が最初の再生音、`first_amount_audio_ms` が金額の語頭、`last_old_greeting_audio_ms` が元の挨拶の最後の音。`other_price_in_caption` は質問で求めていない別料金も回答字幕に含んだかを表す。金額を発話した時刻に空欄がある場合、`alignment` 列に採否の理由を記録した。会話内容は架空で、顧客の実データは含まない。
-
+CSV times are in milliseconds. Reply timing starts at the end of customer speech. Greeting stop time starts at the beginning of the customer's interruption. `first_audio_ms` records first playback audio, `first_amount_audio_ms` records price onset, and `last_old_greeting_audio_ms` records the last sound from the greeting. `other_price_in_caption` indicates whether the captions included an unrequested price. If price onset is blank, `alignment` records the reason. The data uses fictional conversations.

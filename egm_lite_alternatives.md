@@ -1,59 +1,61 @@
-# 高級浄水器の訪問アポイントを獲得する商談設計
+# Home-visit appointment design
 
-> Lunaがゴールを具体的なステップに分け、会話中は相手が答えた内容に合わせて次の一手を選ぶ。初版は担当者がこのデスクに登録した訪問枠を使い、顧客が訪問内容を了承し、その枠の予約が保存できた時点をゴール達成とする。
+[日本語](egm_lite_alternatives.ja.md) · [README](README.md)
 
-## 利用の流れ
+This is the original design record for the visit-booking feature. For current steps, see the [user guide](docs/guide.md#accept-real-visit-bookings).
 
-営業担当者は既存の「今回の目的」に「高級浄水器の商品説明のため、自宅への訪問アポイントを1件確定する」と入力する。あわせて販売事業者名、案内を担当する名称、商品資料、訪問可能エリア、訪問内容・所要時間・訪問費、担当者の空き枠を設定する。商品資料には案内できる本体価格、設置費、交換費用などを登録する。日時や金額は各社の実データを使う。今回は日本国内向けのブラウザ音声商談を想定する。
+Luna breaks the goal into steps and chooses the next move based on what the customer says. A visit counts as booked once the customer explicitly agrees to the readback and the desk saves the reservation against a time registered by a representative.
 
-Lunaは開始前にゴールと登録情報から、各ステップの「目的」「完了を示す相手の発言または業務結果」「次に確認する一点」を作る。営業担当者は生成された順序と不足情報を開始前に確認できる。商品への関心の聞き方や説明の順番は変更できる。販売目的の明示、辞退時の終了、予約成立条件はすべての訪問アポイントに適用する。別のゴールを入力した場合はその目的に沿って計画し、訪問枠の操作は訪問予約のゴールでのみ利用する。
+## Prepare the conversation
 
-| ステップ例 | 営業AIの動き | 進む根拠 |
-|---|---|---|
-| 1. 名乗りと用件 | 事業者名、AI営業担当であること、家庭用浄水器の販売と訪問案内が目的であることを伝え、短く話してよいか尋ねる | 用件を聞いた相手が会話を了承した |
-| 2. 関心を把握 | 「浄水器を選ぶとしたら、何がいちばん気になりますか」。相手が先に交換費用や設置の話をしたら、その内容を採用する | 相手の質問・関心が一つ分かった。すでに訪問希望なら日程へ進める |
-| 3. 疑問に答える | 本体価格、交換費用、設置条件など、聞かれた点から登録資料で答える。不明な費用や浄水性能は推測しない | 質問に答えたうえで、次の発言を待つ |
-| 4. 訪問の意向を確認 | 相手の関心に合わせ、訪問で何を説明できるか、所要時間と訪問費を伝え、「ご自宅で説明をお聞きになりたいですか」と尋ねる | 相手が商品説明のための訪問を希望した |
-| 5. 日時・場所を調整 | 訪問可能エリアを確認し、希望に合う登録済みの空き枠を提示する。訪問のために必要な住所・宛名等を確認する | 訪問可能な日時と場所が具体化した |
-| 6. 確定 | 商品説明のための訪問であること、具体的な日付・時刻、場所、所要時間・訪問費を復唱し、予約してよいか尋ねる | 最新の条件に対する明示了承を受け、その枠への予約保存が成功した |
+For the water purifier scenario, set a goal such as “Confirm one home visit to explain the premium water purifier.” Enter the merchant and representative names, product materials, service area, visit purpose, duration, fee, and actual representative availability. The product materials can include approved base prices, installation charges, and replacement costs. The design assumes a Japanese-language browser call for customers in Japan.
 
-## 会話中の切り替え
+Luna proposes a purpose, evidence of completion, and one next question for each step. The operator can review the order and missing information before the conversation. The AI can adjust the order of product questions. Disclosure of the sales purpose, an end to solicitation after refusal, and the confirmation requirements apply to every visit. Other goals use their own plan, and slot operations apply to visit-booking goals.
 
-商談デスクには「現在のステップ」「判断の根拠になった発言」「次に確認する一点」「予約状況」を表示する。確認済みの内容を引き継ぎ、優先する用件が変わるたびに更新する。
+| Step | Assistant action | Evidence to proceed |
+| --- | --- | --- |
+| 1. Introduce the merchant and purpose | Name the merchant, disclose that the representative is AI, explain the sales and visit purpose, and ask permission to speak. | The customer agrees to continue after hearing the purpose. |
+| 2. Learn what matters | Ask what matters most when choosing a water purifier, or use the installation or replacement question the customer already raised. | The customer states a concern or requests a visit. |
+| 3. Answer questions | Use registered materials to answer questions about price, replacement, or installation. Leave unknown costs or performance figures unconfirmed. | The assistant answers, then waits for the customer. |
+| 4. Ask whether they want a visit | Describe what the visit can cover, how long it takes, and what it costs. Ask if the customer wants a home demonstration. | The customer asks for a visit for that purpose. |
+| 5. Arrange the time and place | Check the service area, offer suitable registered slots, and collect the address and addressee. | A valid time and place are available. |
+| 6. Confirm | Read back the purpose, date, time, place, duration, and fee. Ask for permission to book. | The customer explicitly agrees to the current terms and the ledger save succeeds. |
 
-| 相手の発言と文脈 | 次の動き |
-|---|---|
-| 商品説明中の「はい」 | GPT-Liveは説明を続ける。ステップと予約状況を維持する |
-| 「はい、でもフィルター代はいくら？」 | 発言を譲り、交換費用に答える。未回答の質問を片付けてから訪問の話に戻る |
-| 「訪問して説明してほしい。土曜の午前なら」 | 聞き取り済みの関心質問を飛ばし、販売目的・訪問条件を共有したうえで土曜午前の空きを調べる |
-| 日程復唱中の「ちょっと待って。午前は無理でした」 | 音声を止めて訂正を聞き、午前の候補への確認を取り消す。午後の希望を聞く |
-| 「家族に相談します」／「訪問は結構です」 | 前者は保留にし、再連絡は本人が希望した場合にだけ相談する。後者は辞退として記録し、以後の訪問提案を止める |
-| 最終確認への「はい、お願いします」 | 直前に確認した予約内容と結び付ける。続いて訂正が入ったら最新の条件で再確認する |
+## Respond when the conversation changes
 
-## 音声・推論・予約の分担
+| Customer response | Next action |
+| --- | --- |
+| “Yes” during an explanation | Keep explaining and retain the same step and booking state. |
+| “Yes, but how much is the filter?” | Yield and answer the filter question before returning to the visit. |
+| “Please come explain it. Saturday morning works.” | Use the interest already expressed. Share the sales purpose and visit terms, then check Saturday availability. |
+| “Wait, I can't do the morning” during the readback | Stop playback, take the correction, invalidate the morning offer, and ask about afternoon availability. |
+| “I'll ask my family” or “I don't need a visit” | Put the first on hold and discuss follow-up if the customer requests it. Treat the second as a refusal and stop offering visits. |
+| “Yes, please” after the final readback | Bind the approval to the latest terms. If a correction follows, ask for confirmation again. |
 
-- **GPT-LiveとMaAI** は聞き取り・読み上げと発話交替を担当する。MaAIが捉えた間は、相手に発言を譲る判断に使う。訪問意向や最終了承の根拠には相手が話した内容を使う。
-- **Luna** は開始時に計画を作り、質問・訂正・辞退・日程希望など意味のある変化で、該当ステップと次の一手を選ぶ。短い相槌ごとの再計画を省く。進行判断には顧客発言の識別子と版を付け、訂正後に届いた旧版を破棄する。最新の質問への回答とステップ判断に同じ材料が必要なら、まとめて推論する。
-- **Goの予約処理** は担当者の空き枠と予約をローカルの永続台帳で管理する。最終確認した条件と発言が現在も有効か検証し、空き枠の確保と予約保存を一度の処理で行う。重複通知・再試行は同じ予約に対応させる。競合は日程調整に戻し、通信結果が不明なときは同じ予約を照会してから案内する。GPT-Liveが「ご予約を承りました」と伝えられるのは保存成功を確認した後。成立前の撤回は保留または辞退に戻す。
-- **営業担当者の運用** では、このデスクの台帳を初版の正式な予約先とし、担当者が確定分を確認できるようにする。実運用で別の予定表を正本にする場合、その予定表で枠を確保できるまでは「希望受付」と伝える。試用では架空の訪問枠を使い、本番の訪問依頼と区別する。
+The desk shows the current step, supporting customer words, next question, and booking state. It carries verified details forward as priorities change.
 
-冒頭の説明と辞退の扱いは、国内の訪問販売における事業者・勧誘目的・商品種類の明示と、明確な拒絶後の勧誘停止を踏まえる。[消費者庁「訪問販売」](https://www.no-trouble.caa.go.jp/what/doortodoorsales/)
+## Responsibilities
 
-## 受入例
+- **GPT-Live and MaAI:** Handle listening, speech, and turn-taking. MaAI's timing signal helps determine when to yield. Customer speech supplies the evidence of interest and explicit approval.
+- **Luna:** Plans before the call and updates the step for meaningful questions, corrections, refusals, or scheduling requests. Short acknowledgments leave the plan in place. Utterance IDs and revisions keep a stale result from overriding a correction. If an answer and progress update need the same information, they can share one inference call.
+- **Go booking handler:** Manages availability and bookings in a persistent local ledger. It checks the approved terms and saves the reservation against an available slot in one operation. Repeated delivery or retries map to the same booking. A conflict returns the call to scheduling. If the save outcome is unclear, the desk checks for a receipt before reporting a result. The assistant announces confirmation after successful saving. A withdrawal before confirmation returns the request to hold or refusal.
+- **Sales operator:** Uses the local ledger as the booking record for this implementation. If a different calendar is authoritative in deployment, tell the customer the requested time was received until that calendar can reserve it. Rehearsals use fictional availability.
 
-- **成立**　価格への割り込みに回答した後、実在する枠を選び、訪問条件の復唱に了承すると、台帳・画面・音声が同じ日時を示す。再読込後も担当者が予約を確認できる。
-- **取り違え防止**　説明中の「はい」、候補提示への「その日ならたぶん」、最終確認中の訂正のどれでも予約件数は増えない。「訪問は不要」で終了し、その後に届いた推論で案内が再開しない。
-- **障害と競合**　同じ枠への同時予約は1件だけ成立する。保存失敗時の確定案内は0件。同じ了承の再送による二重登録は0件。
-- **会話品質と費用**　既存の音声構成と同じ録音で、相槌による誤停止、割り込みから停止までの時間、質問への回答開始時間、不要な聞き直し、Lunaの呼び出し回数を比較する。商談成果は確定件数と誤確定件数を別に見る。
+The disclosure and refusal requirements drew on Japan's Consumer Affairs Agency guidance about identifying the merchant, solicitation purpose, and type of product, and stopping solicitation after a clear refusal. [Consumer Affairs Agency guidance](https://www.no-trouble.caa.go.jp/what/doortodoorsales/)
 
-## Alternatives Considered
+## Acceptance cases
 
-| 方式 | 利点 | 制約 |
-|---|---|---|
-| **Lunaが進行を選び、デスクの空き枠から確定する（推奨）** | 自由なゴールと会話に追随し、顧客の了承を担当者が使える予約に結び付けられる。予約台帳の外部サービス料が不要 | 担当者が訪問枠を整備し、この台帳の確定分を実際の予定として扱う運用が必要 |
-| LiveとLunaが希望日時を聞き、担当者が後で確定する | 今ある会話機能を使って最短で試せる | 通話中の成果は希望受付まで。担当者による照合と再連絡が必要 |
-| 担当者の外部カレンダーで直接確定する | 既存の予定と訪問枠を一か所にまとめられる | 利用するカレンダーと空き枠の運用、接続権限、登録結果の照合方法を決める必要がある |
+- **Successful booking:** The assistant answers an interruption about price, the customer chooses a real slot, and the customer agrees to the readback. The ledger, screen, and spoken confirmation show the same time. The booking remains visible after reload.
+- **No premature booking:** An acknowledgment during a product explanation, an uncertain response to a suggested date, or a correction during readback leaves the booking count unchanged. After a refusal, late inference does not restart the offer.
+- **Failures and conflicts:** Two simultaneous attempts on one slot produce one booking. A failed save produces zero spoken confirmations. Retries of the same approval produce zero duplicate bookings.
+- **Conversation quality and cost:** Compare the same recordings with the prior voice setup. Track false stops, time from interruption to stop, time to start an answer, repeated questions, and Luna calls. Count confirmed and erroneous bookings separately.
 
-## 設計時点の実装
+## Alternatives considered
 
-着手時点では商談の目的を自由入力でき、希望日時を聞き取った段階では正式な予約を未確認としていた。新設計では、予約機能が使えるセッションに限り、台帳で得た結果を会話と進捗表示に反映する。[目的入力](frontend/components/desk.tsx)・[音声側の完了条件](internal/openai/instructions.go)・[既存の進捗テスト](frontend/lib/strategy.test.mjs)
+| Approach | Benefit | Tradeoff |
+| --- | --- | --- |
+| **Chosen: Luna guides the flow and the desk books a registered slot** | Matches varied goals and follows the conversation. Explicit consent becomes an actionable booking in the ledger. | Operators maintain local availability and act on confirmed visits. |
+| Live and Luna gather preferred times for later confirmation | Uses the existing conversation flow for a quick trial. | The call records a preference. Staff check availability and follow up. |
+| Confirm directly in a representative's calendar | Keeps appointments and availability in one calendar. | Requires choosing a calendar, managing permissions and availability, and reconciling write results. |
+
+Before the booking feature, the desk accepted free-form goals and captured a requested time as unconfirmed. This design added ledger results to the conversation and progress display for booking-enabled sessions. [Goal input](frontend/components/desk.tsx), [voice policy](internal/openai/instructions.go), [progress tests](frontend/lib/strategy.test.mjs)

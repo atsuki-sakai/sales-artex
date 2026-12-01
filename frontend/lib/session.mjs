@@ -15,7 +15,7 @@ const greetingStatus = '接続しました。AI担当が会話を始めます。
 const firstInputStatus = '接続しました。マイクに向かって話しかけてください。';
 
 export const initialView = {
-  mode: 'idle', closing: false, waitingForUser: false, readyToCall: false, configText: '音声APIの設定を確認しています。',
+  mode: 'idle', closing: false, waitingForUser: false, readyToCall: false, readyToPlan: false, configText: '音声APIの設定を確認しています。',
   goalProgress:null, status: '待機中', usage: '0 秒', turns: [], advisors: [], acoustic: [], latencyMs: null, expertState: '', maaiState: '', ...initialMic,
   action: '商談を始めると、ここに次の応答方針が表示されます。', delivery: 'メモなし',
 };
@@ -106,7 +106,7 @@ export function createDesk(update, audioRef) {
       const res = await fetch('/api/config', {signal:configAbort.signal});
       if (!res.ok) throw new Error();
       config = await res.json();
-      publish({readyToCall:config.configured, configText:config.configured
+      publish({readyToCall:config.configured, readyToPlan:config.configured && config.expert === 'gpt-6-luna', configText:config.configured
         ? 'GPT-Live-1.1 APIキー設定済み ／ ' + (config.expert === 'gpt-6-luna' ? '営業推論 GPT-6 Luna'
           : config.expert ? '追加分析 ' + config.expert : 'ローカル分析')
         : '音声通話のAPIキーが未設定です。下の設定方法から .env にキーを登録できます。テキストデモは今すぐ試せます。'});
